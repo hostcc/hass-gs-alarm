@@ -10,7 +10,7 @@ from unittest.mock import call, patch
 from operator import attrgetter
 import pytest
 
-from pytest_homeassistant_custom_component.common import (
+from pytest_homeassistant.common import (
     async_fire_time_changed,
     MockConfigEntry,
     mock_restore_cache,

@@ -4,7 +4,7 @@
 Tests callbacks for the custom component.
 """
 import pytest
-from pytest_homeassistant_custom_component.common import (
+from pytest_homeassistant.common import (
     MockConfigEntry,
 )
 from homeassistant.core import HomeAssistant
