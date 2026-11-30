@@ -9,7 +9,7 @@ from unittest.mock import ANY
 import pytest
 from pytest_unordered import unordered
 
-from pytest_homeassistant_custom_component.common import (
+from pytest_homeassistant.common import (
     MockConfigEntry, async_capture_events, async_get_persistent_notifications
 )
 

@@ -5,7 +5,7 @@ Tests for the alarm control panel entity.
 """
 from unittest.mock import AsyncMock
 import pytest
-from pytest_homeassistant_custom_component.common import (
+from pytest_homeassistant.common import (
     MockConfigEntry,
 )
 from homeassistant.core import HomeAssistant

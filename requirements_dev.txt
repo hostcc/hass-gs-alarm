@@ -1,11 +1,11 @@
 flake8==7.5.0
 pylint==4.1.4
-pytest-homeassistant-custom-component==0.13.375
+pytest-homeassistant==2026.11.3
 mypy[reports]==2.4.1
 pyg90alarm==3.1.2
-# These are pinned by `pytest-homeassistant-custom-component` package
+pytest-cov==7.1.0
+coverage==7.18.0
+pylint-per-file-ignores==4.0.0
+pytest-unordered==0.8.0
+# These are pinned by `pytest-homeassistant` package
 pytest
-pytest-cov
-coverage
-pylint-per-file-ignores
-pytest-unordered

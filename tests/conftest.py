@@ -32,18 +32,6 @@ from pyg90alarm import (
 AlarmMockT = TypeVar('AlarmMockT', bound=AsyncMock)
 
 
-@pytest.fixture(autouse=True)
-# pylint: disable=unused-argument
-def auto_enable_custom_integrations(
-    enable_custom_integrations: pytest.FixtureDef[HomeAssistant]
-) -> Iterator[None]:
-    """
-    Automatically uses `enable_custom_integrations` Homeassistant fixture,
-    since it is required for custom integrations to be loaded during tests.
-    """
-    yield None
-
-
 def pytest_configure(config: pytest.Config) -> None:
     """
     Configures `pytest`.
