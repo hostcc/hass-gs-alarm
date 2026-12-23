@@ -151,14 +151,10 @@ async def async_setup_entry(
     try:
         g90_client = G90Alarm(host)
 
-        # Home Assistant runs on_unload callbacks when setup fails, but
-        # `async_unload_entry` is invoked only after a successful setup.
-        # Close the listener here so a failed setup cannot leave the
-        # notifications port bound for the next retry.
-        async def _async_close_notifications() -> None:
-            await g90_client.close_notifications()
-
-        entry.async_on_unload(_async_close_notifications)
+        # Home Assistant runs on_unload callbacks when setup fails and after
+        # a successful unload. Close the listener here so neither path can
+        # leave the notifications port bound.
+        entry.async_on_unload(g90_client.close_notifications)
 
         # Start the notifications listener before any local UDP commands.
         # Some panel firmware times out on those commands if the cloud
@@ -219,8 +215,6 @@ async def async_unload_entry(
     if unload_ok:
         # Ensure task simulating alerts from history is stopped
         await entry.runtime_data.client.stop_simulating_alerts_from_history()
-        # Stop listening for notifications
-        await entry.runtime_data.client.close_notifications()
         _LOGGER.debug('Custom component unloaded')
 
     return unload_ok

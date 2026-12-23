@@ -83,9 +83,14 @@ def mock_g90alarm(request: pytest.FixtureRequest) -> Iterator[AlarmMockT]:
         request.node.get_closest_marker('g90cid_supported'),
         'kwargs', {}
     ).get('result', True)
-    real_notifications = (
-        request.node.get_closest_marker('g90real_notifications') is not None
-    )
+    # Pass through methods that tests assert as mocks, unless a test needs
+    # the real notifications listener to bind a port.
+    g90alarm_passthrough: dict[str, Any] = {
+        'set_cloud_server_address': DEFAULT,
+        'reboot': DEFAULT,
+    }
+    if request.node.get_closest_marker('g90real_notifications') is None:
+        g90alarm_passthrough['listen_notifications'] = DEFAULT
 
     # Mocked sensor and device names, to support simulating renaming those
     sensor_names = {
@@ -503,16 +508,7 @@ def mock_g90alarm(request: pytest.FixtureRequest) -> Iterator[AlarmMockT]:
         # nested blocks` error.
         patch.multiple(
             'pyg90alarm.G90Alarm',
-            **(
-                {
-                    'set_cloud_server_address': DEFAULT,
-                    'reboot': DEFAULT,
-                } if real_notifications else {
-                    'listen_notifications': DEFAULT,
-                    'set_cloud_server_address': DEFAULT,
-                    'reboot': DEFAULT,
-                }
-            ),
+            **g90alarm_passthrough,
         ),
     ):
         def _make_g90alarm_client(
