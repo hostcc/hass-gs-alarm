@@ -7,5 +7,11 @@ pytest-cov==7.1.0
 coverage==7.18.0
 pylint-per-file-ignores==4.0.0
 pytest-unordered==0.8.0
+# pytest-homeassistant 2026.12.2 patches habluetooth.util.recover_adapter.
+# habluetooth 10.0.0 replaced that with recover_adapter_with_result, so an
+# unpinned install fails every test at setup with AttributeError.
+# https://github.com/home-assistant/core/pull/199287
+# https://github.com/home-assistant/core/pull/199302
+habluetooth==9.0.0
 # These are pinned by `pytest-homeassistant` package
 pytest
