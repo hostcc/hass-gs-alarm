@@ -50,6 +50,33 @@ def pytest_configure(config: pytest.Config) -> None:
     # Register `g90cid_supported` mark allows to specify if CID is supported
     config.addinivalue_line("markers", "g90cid_supported")
 
+    # Register `g90real_notifications` mark to leave listen/close of the
+    # notifications listener unmocked so tests can bind a real port
+    config.addinivalue_line("markers", "g90real_notifications")
+
+
+# Shared by setup and diagnostics tests that cover SIA/CID support.
+SIA_SUPPORTED_PARAMS = [
+    pytest.param(
+        True, marks=pytest.mark.g90sia_supported(result=True),
+        id="SIA supported",
+    ),
+    pytest.param(
+        False, marks=pytest.mark.g90sia_supported(result=False),
+        id="SIA not supported",
+    ),
+]
+CID_SUPPORTED_PARAMS = [
+    pytest.param(
+        True, marks=pytest.mark.g90cid_supported(result=True),
+        id="CID supported",
+    ),
+    pytest.param(
+        False, marks=pytest.mark.g90cid_supported(result=False),
+        id="CID not supported",
+    ),
+]
+
 
 @pytest.fixture
 def mock_g90alarm(request: pytest.FixtureRequest) -> Iterator[AlarmMockT]:
@@ -79,6 +106,14 @@ def mock_g90alarm(request: pytest.FixtureRequest) -> Iterator[AlarmMockT]:
         request.node.get_closest_marker('g90cid_supported'),
         'kwargs', {}
     ).get('result', True)
+    # Pass through methods that tests assert as mocks, unless a test needs
+    # the real notifications listener to bind a port.
+    g90alarm_passthrough: dict[str, Any] = {
+        'set_cloud_server_address': DEFAULT,
+        'reboot': DEFAULT,
+    }
+    if request.node.get_closest_marker('g90real_notifications') is None:
+        g90alarm_passthrough['listen_notifications'] = DEFAULT
 
     # Mocked sensor and device names, to support simulating renaming those
     sensor_names = {
@@ -496,9 +531,7 @@ def mock_g90alarm(request: pytest.FixtureRequest) -> Iterator[AlarmMockT]:
         # nested blocks` error.
         patch.multiple(
             'pyg90alarm.G90Alarm',
-            listen_notifications=DEFAULT,
-            set_cloud_server_address=DEFAULT,
-            reboot=DEFAULT,
+            **g90alarm_passthrough,
         ),
     ):
         def _make_g90alarm_client(

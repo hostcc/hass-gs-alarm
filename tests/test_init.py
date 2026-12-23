@@ -4,9 +4,10 @@
 Tests for loading/unloading the custom component.
 """
 import re
+import socket
 from typing import Any
 from datetime import timedelta
-from unittest.mock import ANY
+from unittest.mock import ANY, call, patch
 import pytest
 from pytest_unordered import unordered
 
@@ -16,37 +17,17 @@ from pytest_homeassistant.common import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt
+from homeassistant.config_entries import ConfigEntryState
 import homeassistant.helpers.device_registry as dr
 
+from pyg90alarm import G90TimeoutError
 from custom_components.gs_alarm.const import DOMAIN
 from .conftest import (
     AlarmMockT, hass_get_state_by_unique_id, entry_ids_for_integration_devices,
-    allow_callbacks_to_complete,
+    allow_callbacks_to_complete, SIA_SUPPORTED_PARAMS, CID_SUPPORTED_PARAMS,
 )
 
-
-# pylint: disable=too-many-locals
-@pytest.mark.parametrize("sia_supported", [
-    pytest.param(
-        True, marks=pytest.mark.g90sia_supported(result=True),
-        id="SIA supported",
-    ),
-    pytest.param(
-        False, marks=pytest.mark.g90sia_supported(result=False),
-        id="SIA not supported",
-    ),
-])
-@pytest.mark.parametrize("cid_supported", [
-    pytest.param(
-        True, marks=pytest.mark.g90cid_supported(result=True),
-        id="CID supported",
-    ),
-    pytest.param(
-        False, marks=pytest.mark.g90cid_supported(result=False),
-        id="CID not supported",
-    ),
-])
-@pytest.mark.parametrize("options", [
+_NOTIFICATIONS_PROTOCOL_OPTIONS = [
     pytest.param(
         {
             'notifications_protocol': 'local',
@@ -71,7 +52,13 @@ from .conftest import (
         },
         id="cloud_upstream_notifications"
     ),
-])
+]
+
+
+# pylint: disable=too-many-locals
+@pytest.mark.parametrize("sia_supported", SIA_SUPPORTED_PARAMS)
+@pytest.mark.parametrize("cid_supported", CID_SUPPORTED_PARAMS)
+@pytest.mark.parametrize("options", _NOTIFICATIONS_PROTOCOL_OPTIONS)
 async def test_setup_unload_and_reload_entry_afresh(
     hass: HomeAssistant, mock_g90alarm: AlarmMockT,
     sia_supported: bool,
@@ -593,3 +580,186 @@ async def test_setup_set_cloud_server_address_not_called(
     await allow_callbacks_to_complete(hass)
 
     mock_g90alarm.return_value.set_cloud_server_address.assert_not_called()
+
+
+def _tcp_port_accepts_connections(port: int) -> bool:
+    """
+    Returns whether a TCP listener currently accepts connections on `port`.
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(0.5)
+        return sock.connect_ex(('127.0.0.1', port)) == 0
+
+
+@pytest.mark.parametrize("options", _NOTIFICATIONS_PROTOCOL_OPTIONS)
+async def test_setup_starts_notifications_before_udp_commands(
+    hass: HomeAssistant, mock_g90alarm: AlarmMockT,
+    options: dict[str, Any],
+) -> None:
+    """
+    Verifies the notifications listener starts before local UDP commands.
+    """
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={'ip_addr': 'dummy-ip'},
+        options=options,
+        entry_id="test-listen-order"
+    )
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await allow_callbacks_to_complete(hass)
+
+    mock_calls = mock_g90alarm.return_value.mock_calls
+    if options['notifications_protocol'] == 'local':
+        protocol_call = call.use_local_notifications()
+    else:
+        protocol_call = call.use_cloud_notifications(
+            cloud_ip=options['cloud_ip'],
+            cloud_port=options['cloud_port'],
+            cloud_local_port=options['cloud_local_port'],
+            upstream_host=options.get('cloud_upstream_host'),
+            upstream_port=options.get('cloud_upstream_port'),
+        )
+
+    assert (
+        mock_calls.index(protocol_call)
+        < mock_calls.index(call.listen_notifications())
+        < mock_calls.index(call.get_host_info())
+    )
+    mock_g90alarm.return_value.listen_notifications.assert_called_once()
+
+
+@pytest.mark.parametrize("failed_g90_method", [
+    'get_host_info',
+    'get_sensors',
+])
+async def test_setup_failure_closes_notifications_listener(
+    hass: HomeAssistant, mock_g90alarm: AlarmMockT,
+    failed_g90_method: str,
+) -> None:
+    """
+    Verifies a setup failure after the listener starts still closes it.
+    """
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={'ip_addr': 'dummy-ip'},
+        options={
+            'notifications_protocol': 'local',
+        },
+        entry_id="test-listen-fail"
+    )
+    config_entry.add_to_hass(hass)
+    with patch(
+        f'pyg90alarm.G90Alarm.{failed_g90_method}',
+        side_effect=G90TimeoutError,
+    ):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+    await allow_callbacks_to_complete(hass)
+
+    mock_client = mock_g90alarm.return_value
+    assert config_entry.state == ConfigEntryState.SETUP_RETRY
+    mock_client.listen_notifications.assert_called()
+    mock_client.close_notifications.assert_called()
+
+
+@pytest.mark.g90real_notifications
+@pytest.mark.usefixtures('mock_g90alarm', 'socket_enabled')
+async def test_cloud_listener_binds_and_rebinds_same_port(
+    hass: HomeAssistant, unused_tcp_port: int,
+) -> None:
+    """
+    Verifies cloud listener bind, options restart, unload and reload reuse
+    the same TCP port without leaving it occupied.
+    """
+    port = unused_tcp_port
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={'ip_addr': 'dummy-ip'},
+        options={
+            'notifications_protocol': 'cloud',
+            'cloud_ip': '127.0.0.1',
+            'cloud_port': port,
+            'cloud_local_port': port,
+        },
+        entry_id="test-real-listen"
+    )
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await allow_callbacks_to_complete(hass)
+
+    assert config_entry.state == ConfigEntryState.LOADED
+    assert _tcp_port_accepts_connections(port)
+
+    # Change a non-port option so the update listener restarts notifications
+    # on the same TCP port.
+    hass.config_entries.async_update_entry(
+        config_entry,
+        options={
+            'notifications_protocol': 'cloud',
+            'cloud_ip': '127.0.0.1',
+            'cloud_port': port,
+            'cloud_local_port': port,
+            'restore_state_at_startup': True,
+        },
+    )
+    await allow_callbacks_to_complete(hass)
+
+    assert config_entry.state == ConfigEntryState.LOADED
+    assert _tcp_port_accepts_connections(port)
+
+    await hass.config_entries.async_unload(config_entry.entry_id)
+    await allow_callbacks_to_complete(hass)
+    assert not _tcp_port_accepts_connections(port)
+
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await allow_callbacks_to_complete(hass)
+    assert config_entry.state == ConfigEntryState.LOADED
+    assert _tcp_port_accepts_connections(port)
+
+    await hass.config_entries.async_unload(config_entry.entry_id)
+    await allow_callbacks_to_complete(hass)
+
+
+@pytest.mark.g90real_notifications
+@pytest.mark.usefixtures('mock_g90alarm', 'socket_enabled')
+async def test_failed_setup_releases_cloud_listener_port(
+    hass: HomeAssistant, unused_tcp_port: int,
+) -> None:
+    """
+    Verifies a setup timeout after listen releases the TCP port so retry
+    can bind it again.
+    """
+    port = unused_tcp_port
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={'ip_addr': 'dummy-ip'},
+        options={
+            'notifications_protocol': 'cloud',
+            'cloud_ip': '127.0.0.1',
+            'cloud_port': port,
+            'cloud_local_port': port,
+        },
+        entry_id="test-real-listen-retry"
+    )
+    config_entry.add_to_hass(hass)
+
+    with patch(
+        'pyg90alarm.G90Alarm.get_host_info',
+        side_effect=G90TimeoutError,
+    ):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await allow_callbacks_to_complete(hass)
+
+    assert config_entry.state == ConfigEntryState.SETUP_RETRY
+    assert not _tcp_port_accepts_connections(port)
+
+    # Home Assistant retries SETUP_RETRY entries after a delay. The retry
+    # must be able to bind the same notifications port.
+    async_fire_time_changed(hass, dt.utcnow() + timedelta(seconds=10))
+    await allow_callbacks_to_complete(hass)
+
+    assert config_entry.state == ConfigEntryState.LOADED
+    assert _tcp_port_accepts_connections(port)
+
+    await hass.config_entries.async_unload(config_entry.entry_id)
+    await allow_callbacks_to_complete(hass)

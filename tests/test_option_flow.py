@@ -126,19 +126,20 @@ async def test_config_flow_options_notifications_protocol(
     # persisted, the `use_local_notifications()` method will be called
     # first (since local protocol is the default when no options set),
     # and then the method corresponds to selected protocol
-    assert (local_notifications_call_idx :=
-            mock_g90alarm.return_value.mock_calls.index(
-                call.use_local_notifications())
-            )
+    mock_calls = mock_g90alarm.return_value.mock_calls
+    local_notifications_call_idx = mock_calls.index(
+        call.use_local_notifications()
+    )
 
     # Verify the call to setup the notifications for the protocol configured
     # has been made later than `use_local_notifications()` one (see above
     # for the explanation). In this context 'later' means 'appearing in mocked
     # calls list further towards the end'
-    assert (mock_g90alarm.return_value.mock_calls.index(
+    protocol_call_idx = mock_calls.index(
         getattr(call, expected_call)(**expected_kwargs),
         local_notifications_call_idx
-    ))
+    )
+    assert protocol_call_idx >= local_notifications_call_idx
 
     # Verify listening for notifications immediately follows setting up
     # the notification protocol
