@@ -608,15 +608,6 @@ def _first_mock_call_index(mock_client: AlarmMockT, method_name: str) -> int:
     raise AssertionError(f'{method_name} was not called')
 
 
-def _free_tcp_port() -> int:
-    """
-    Returns an unused TCP port on the local host.
-    """
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(('0.0.0.0', 0))
-        return int(sock.getsockname()[1])
-
-
 def _tcp_port_accepts_connections(port: int) -> bool:
     """
     Returns whether a TCP listener currently accepts connections on `port`.
@@ -749,13 +740,13 @@ async def test_setup_failure_closes_notifications_listener(
 @pytest.mark.g90real_notifications
 @pytest.mark.usefixtures('mock_g90alarm', 'socket_enabled')
 async def test_cloud_listener_binds_and_rebinds_same_port(
-    hass: HomeAssistant,
+    hass: HomeAssistant, unused_tcp_port: int,
 ) -> None:
     """
     Verifies cloud listener bind, options restart, unload and reload reuse
     the same TCP port without leaving it occupied.
     """
-    port = _free_tcp_port()
+    port = unused_tcp_port
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         data={'ip_addr': 'dummy-ip'},
@@ -799,13 +790,13 @@ async def test_cloud_listener_binds_and_rebinds_same_port(
 @pytest.mark.g90real_notifications
 @pytest.mark.usefixtures('mock_g90alarm', 'socket_enabled')
 async def test_failed_setup_releases_cloud_listener_port(
-    hass: HomeAssistant,
+    hass: HomeAssistant, unused_tcp_port: int,
 ) -> None:
     """
     Verifies a setup timeout after listen releases the TCP port so retry
     can bind it again.
     """
-    port = _free_tcp_port()
+    port = unused_tcp_port
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         data={'ip_addr': 'dummy-ip'},
