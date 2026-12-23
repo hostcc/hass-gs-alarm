@@ -150,6 +150,21 @@ async def async_setup_entry(
     host = entry.data.get(CONF_IP_ADDR, None)
     try:
         g90_client = G90Alarm(host)
+
+        # Home Assistant runs on_unload callbacks when setup fails, but
+        # `async_unload_entry` is invoked only after a successful setup.
+        # Close the listener here so a failed setup cannot leave the
+        # notifications port bound for the next retry.
+        async def _async_close_notifications() -> None:
+            await g90_client.close_notifications()
+
+        entry.async_on_unload(_async_close_notifications)
+
+        # Start the notifications listener before any local UDP commands.
+        # Some panel firmware times out on those commands if the cloud
+        # server is not connected, which is the case until this listener
+        # is bound.
+        await _options_notifications_protocol(g90_client, entry.options)
         coordinator = GsAlarmCoordinator(hass, entry, g90_client)
         # Fetch essential data into the coordinator, since setting up the
         # below platforms depend on it to generate IDs and device info
@@ -166,18 +181,17 @@ async def async_setup_entry(
     # registered for sensor and device lists, otherwise corresponding HASS
     # entities won't get added
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    entry.async_on_unload(entry.add_update_listener(options_update_listener))
 
     # Perform the initial data refresh
     await entry.runtime_data.async_config_entry_first_refresh()
 
-    # Update the entry's title
-    if not hass.config_entries.async_update_entry(
+    # Update the entry's title. Register the options listener afterwards so
+    # the title change does not restart the notifications listener that was
+    # already started above.
+    hass.config_entries.async_update_entry(
         entry, title=coordinator.data.host_info.host_guid
-    ):
-        # Force setting options upon entry added, but only of title update
-        # didn't result in the change thus triggering the listener
-        await options_update_listener(hass, entry)
+    )
+    entry.async_on_unload(entry.add_update_listener(options_update_listener))
 
     return True
 

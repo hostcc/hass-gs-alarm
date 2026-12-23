@@ -50,6 +50,10 @@ def pytest_configure(config: pytest.Config) -> None:
     # Register `g90cid_supported` mark allows to specify if CID is supported
     config.addinivalue_line("markers", "g90cid_supported")
 
+    # Register `g90real_notifications` mark to leave listen/close of the
+    # notifications listener unmocked so tests can bind a real port
+    config.addinivalue_line("markers", "g90real_notifications")
+
 
 @pytest.fixture
 def mock_g90alarm(request: pytest.FixtureRequest) -> Iterator[AlarmMockT]:
@@ -79,6 +83,9 @@ def mock_g90alarm(request: pytest.FixtureRequest) -> Iterator[AlarmMockT]:
         request.node.get_closest_marker('g90cid_supported'),
         'kwargs', {}
     ).get('result', True)
+    real_notifications = (
+        request.node.get_closest_marker('g90real_notifications') is not None
+    )
 
     # Mocked sensor and device names, to support simulating renaming those
     sensor_names = {
@@ -496,9 +503,16 @@ def mock_g90alarm(request: pytest.FixtureRequest) -> Iterator[AlarmMockT]:
         # nested blocks` error.
         patch.multiple(
             'pyg90alarm.G90Alarm',
-            listen_notifications=DEFAULT,
-            set_cloud_server_address=DEFAULT,
-            reboot=DEFAULT,
+            **(
+                {
+                    'set_cloud_server_address': DEFAULT,
+                    'reboot': DEFAULT,
+                } if real_notifications else {
+                    'listen_notifications': DEFAULT,
+                    'set_cloud_server_address': DEFAULT,
+                    'reboot': DEFAULT,
+                }
+            ),
         ),
     ):
         def _make_g90alarm_client(
