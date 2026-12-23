@@ -24,7 +24,7 @@ from pyg90alarm import G90TimeoutError
 from custom_components.gs_alarm.const import DOMAIN
 from .conftest import (
     AlarmMockT, hass_get_state_by_unique_id, entry_ids_for_integration_devices,
-    allow_callbacks_to_complete,
+    allow_callbacks_to_complete, SIA_SUPPORTED_PARAMS, CID_SUPPORTED_PARAMS,
 )
 
 _NOTIFICATIONS_PROTOCOL_OPTIONS = [
@@ -56,26 +56,8 @@ _NOTIFICATIONS_PROTOCOL_OPTIONS = [
 
 
 # pylint: disable=too-many-locals
-@pytest.mark.parametrize("sia_supported", [
-    pytest.param(
-        True, marks=pytest.mark.g90sia_supported(result=True),
-        id="SIA supported",
-    ),
-    pytest.param(
-        False, marks=pytest.mark.g90sia_supported(result=False),
-        id="SIA not supported",
-    ),
-])
-@pytest.mark.parametrize("cid_supported", [
-    pytest.param(
-        True, marks=pytest.mark.g90cid_supported(result=True),
-        id="CID supported",
-    ),
-    pytest.param(
-        False, marks=pytest.mark.g90cid_supported(result=False),
-        id="CID not supported",
-    ),
-])
+@pytest.mark.parametrize("sia_supported", SIA_SUPPORTED_PARAMS)
+@pytest.mark.parametrize("cid_supported", CID_SUPPORTED_PARAMS)
 @pytest.mark.parametrize("options", _NOTIFICATIONS_PROTOCOL_OPTIONS)
 async def test_setup_unload_and_reload_entry_afresh(
     hass: HomeAssistant, mock_g90alarm: AlarmMockT,

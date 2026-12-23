@@ -55,6 +55,29 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "g90real_notifications")
 
 
+# Shared by setup and diagnostics tests that cover SIA/CID support.
+SIA_SUPPORTED_PARAMS = [
+    pytest.param(
+        True, marks=pytest.mark.g90sia_supported(result=True),
+        id="SIA supported",
+    ),
+    pytest.param(
+        False, marks=pytest.mark.g90sia_supported(result=False),
+        id="SIA not supported",
+    ),
+]
+CID_SUPPORTED_PARAMS = [
+    pytest.param(
+        True, marks=pytest.mark.g90cid_supported(result=True),
+        id="CID supported",
+    ),
+    pytest.param(
+        False, marks=pytest.mark.g90cid_supported(result=False),
+        id="CID not supported",
+    ),
+]
+
+
 @pytest.fixture
 def mock_g90alarm(request: pytest.FixtureRequest) -> Iterator[AlarmMockT]:
     """

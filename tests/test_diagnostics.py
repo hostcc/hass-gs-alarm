@@ -18,29 +18,14 @@ import homeassistant.helpers.device_registry as dr
 from pyg90alarm import G90Error
 
 from custom_components.gs_alarm.const import DOMAIN
-from .conftest import AlarmMockT, allow_callbacks_to_complete
+from .conftest import (
+    AlarmMockT, allow_callbacks_to_complete,
+    SIA_SUPPORTED_PARAMS, CID_SUPPORTED_PARAMS,
+)
 
 
-@pytest.mark.parametrize("sia_supported", [
-    pytest.param(
-        True, marks=pytest.mark.g90sia_supported(result=True),
-        id="SIA supported",
-    ),
-    pytest.param(
-        False, marks=pytest.mark.g90sia_supported(result=False),
-        id="SIA not supported",
-    ),
-])
-@pytest.mark.parametrize("cid_supported", [
-    pytest.param(
-        True, marks=pytest.mark.g90cid_supported(result=True),
-        id="CID supported",
-    ),
-    pytest.param(
-        False, marks=pytest.mark.g90cid_supported(result=False),
-        id="CID not supported",
-    ),
-])
+@pytest.mark.parametrize("sia_supported", SIA_SUPPORTED_PARAMS)
+@pytest.mark.parametrize("cid_supported", CID_SUPPORTED_PARAMS)
 @pytest.mark.usefixtures('mock_g90alarm')
 async def test_diagnostics(
     hass: HomeAssistant, hass_client: ClientSessionGenerator,
