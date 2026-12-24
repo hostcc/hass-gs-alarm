@@ -240,6 +240,8 @@ exposes additional sensors:
   and [Configuration](https://hacs.xyz/docs/configuration/basic) steps
 * Download `Golden Security Alarm` integration in HACS
 * Add the `Golden Security Alarm` integration in Home Assistant
+* After the panel is added, Home Assistant continues into notification options.
+  Complete that dialog so the selected notifications protocol is stored.
 
 
 ## Troubleshooting

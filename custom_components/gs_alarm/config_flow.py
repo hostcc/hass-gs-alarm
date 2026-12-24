@@ -15,7 +15,9 @@ from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
+    FlowType,
     OptionsFlow,
+    SOURCE_USER,
 )
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
@@ -128,6 +130,25 @@ class G90ConfigFlow(ConfigFlow, domain=DOMAIN):
         """
         return OptionsFlowHandler()
 
+    async def async_on_create_entry(
+        self, result: ConfigFlowResult
+    ) -> ConfigFlowResult:
+        """
+        Continues into the options flow after the config entry is created.
+
+        Notification options live only on the options flow, so they are
+        collected immediately after discovery or manual host setup.
+        """
+        options_result = await self.hass.config_entries.options.async_init(
+            result['result'].entry_id,
+            context={'source': SOURCE_USER},
+        )
+        result['next_flow'] = (
+            FlowType.OPTIONS_FLOW,
+            options_result['flow_id'],
+        )
+        return result
+
     def is_matching(self, other_flow: Self) -> bool:
         """
         Determine if there is another flow for the same entity running already.
@@ -191,6 +212,14 @@ class OptionsFlowHandler(OptionsFlow):
         :param user_input: The user input containing cloud server
          configuration.
         """
+        # Setup may have failed before a client was stored. Options can still
+        # be saved; the next successful setup or reload applies the protocol.
+        if not hasattr(self.config_entry, 'runtime_data'):
+            _LOGGER.debug(
+                'Skipping cloud server address update: config entry is not '
+                'loaded'
+            )
+            return
         _LOGGER.debug(
             "Setting cloud server address to %s:%d",
             user_input[CONF_CLOUD_IP],

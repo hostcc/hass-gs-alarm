@@ -157,3 +157,43 @@ async def test_config_flow_options_notifications_protocol(
             cloud_ip=user_input['cloud_ip'],
             cloud_port=user_input['cloud_port'],
         )
+
+
+async def test_options_flow_cloud_saves_when_entry_not_loaded(
+    hass: HomeAssistant, mock_g90alarm: AlarmMockT
+) -> None:
+    """
+    Cloud options are stored even when setup left no runtime client.
+    """
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={'ip_addr': 'dummy-ip'},
+        options={},
+    )
+    config_entry.add_to_hass(hass)
+
+    result = await hass.config_entries.options.async_init(
+        config_entry.entry_id,
+        context={"source": "user"},
+    )
+    result = await hass.config_entries.options.async_configure(
+        flow_id=result['flow_id'],
+        user_input={
+            'notifications_protocol': CONF_OPT_NOTIFICATIONS_CLOUD,
+        },
+    )
+    result = await hass.config_entries.options.async_configure(
+        flow_id=result['flow_id'],
+        user_input={
+            'cloud_ip': '127.0.0.1',
+            'cloud_port': 4321,
+            'cloud_local_port': 1234,
+        },
+    )
+
+    assert result['type'] == FlowResultType.CREATE_ENTRY
+    assert config_entry.options['notifications_protocol'] == (
+        CONF_OPT_NOTIFICATIONS_CLOUD
+    )
+    assert config_entry.options['cloud_ip'] == '127.0.0.1'
+    mock_g90alarm.return_value.set_cloud_server_address.assert_not_called()
