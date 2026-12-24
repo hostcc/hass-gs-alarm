@@ -12,6 +12,6 @@ pytest-unordered==0.8.0
 # unpinned install fails every test at setup with AttributeError.
 # https://github.com/home-assistant/core/pull/199287
 # https://github.com/home-assistant/core/pull/199302
-habluetooth==9.0.0
+habluetooth==10.0.1
 # These are pinned by `pytest-homeassistant` package
 pytest
