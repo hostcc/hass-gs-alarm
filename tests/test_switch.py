@@ -27,6 +27,7 @@ from homeassistant.const import (
 from homeassistant.components.switch.const import (
     DOMAIN as SWITCH_DOMAIN
 )
+import homeassistant.helpers.entity_registry as er
 
 from pyg90alarm import (
     G90SensorUserFlags, G90AlertConfigFlags, G90Error, G90TimeoutError
@@ -958,3 +959,41 @@ async def test_reboot_switch_not_affected_by_coordinator_timeout(
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_OFF
+
+
+async def test_switch_extra_data_after_entity_id_rename(
+    hass: HomeAssistant, mock_g90alarm: AlarmMockT
+) -> None:
+    """
+    Tests that an in-place relay entity ID change updates pyg90alarm extra
+    data.
+    """
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={'ip_addr': 'dummy-ip'},
+        options={},
+        entry_id="test-switch-rename"
+    )
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await allow_callbacks_to_complete(hass)
+
+    entity_id = hass_get_entity_id_by_unique_id(
+        hass, 'switch', 'dummy_guid_switch_0_1'
+    )
+    new_entity_id = 'switch.renamed_dummy_switch_1'
+    er.async_get(hass).async_update_entity(
+        entity_id, new_entity_id=new_entity_id
+    )
+    await allow_callbacks_to_complete(hass)
+
+    # Refresh so pyg90alarm reuses the same device object after the rename
+    await config_entry.runtime_data.async_refresh()
+    await allow_callbacks_to_complete(hass)
+
+    devices = await mock_g90alarm.return_value.get_devices()
+    switch = next(
+        device for device in devices
+        if device.index == 0 and device.subindex == 0
+    )
+    assert switch.extra_data == new_entity_id

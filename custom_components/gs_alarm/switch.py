@@ -269,6 +269,14 @@ class G90Switch(GsAlarmSwitchDeviceEntity):
         )
         self._device.extra_data = self.entity_id
 
+    @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """
+        Keep pyg90alarm extra data in sync after an in-place entity ID change.
+        """
+        super().async_entity_id_changed(old_entity_id)
+        self._device.extra_data = self.entity_id
+
     @property
     def is_on(self) -> bool:
         """

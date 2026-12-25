@@ -157,9 +157,10 @@ class GSAlarmGenerateIDsMixinBase(ABC):
         # Registering the device is idempotent - repeated calls with same
         # `DeviceInfo` result in no registry writes, only the existing device
         # is looked up
-        parent_device = dr.async_get(coordinator.hass).async_get_or_create(
+        registry = dr.async_get(coordinator.hass)
+        parent_device = registry.async_get_or_create_from_info(
             config_entry_id=coordinator.config_entry.entry_id,
-            **info,
+            device_info=info,
         )
 
         return info, parent_device.id

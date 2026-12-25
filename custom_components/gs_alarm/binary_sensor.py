@@ -207,6 +207,14 @@ class G90BinarySensor(
         self._g90_sensor.extra_data = self.entity_id
         await self.restore_state(self.coordinator.config_entry)
 
+    @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """
+        Keep pyg90alarm extra data in sync after an in-place entity ID change.
+        """
+        super().async_entity_id_changed(old_entity_id)
+        self._g90_sensor.extra_data = self.entity_id
+
     def state_callback(self, value: bool) -> None:
         """
         Invoked by `pyg90alarm` when its sensor changes the state.
