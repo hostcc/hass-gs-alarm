@@ -556,6 +556,28 @@ async def test_setup_unload_and_reload_entry_afresh(
     await allow_callbacks_to_complete(hass)
 
 
+async def test_setup_does_not_unpack_device_info(
+    hass: HomeAssistant, mock_g90alarm: AlarmMockT,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """
+    Tests that parent device registration does not unpack DeviceInfo as a
+    mapping, which Home Assistant deprecates for dataclass device infos.
+    """
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={'ip_addr': 'dummy-ip'},
+        options={},
+        entry_id="test-device-info"
+    )
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await allow_callbacks_to_complete(hass)
+
+    assert 'device infos are dataclasses' not in caplog.text
+    mock_g90alarm.assert_called_once_with(host='dummy-ip')
+
+
 async def test_setup_set_cloud_server_address_not_called(
     hass: HomeAssistant, mock_g90alarm: AlarmMockT
 ) -> None:
