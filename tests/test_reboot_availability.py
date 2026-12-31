@@ -29,6 +29,27 @@ from .conftest import (
 )
 
 
+def _dummy_host_info() -> G90HostInfo:
+    """
+    Host info returned by the mocked panel after it becomes reachable.
+    """
+    return G90HostInfo(
+        host_guid='Dummy GUID',
+        product_name='Dummy product',
+        wifi_protocol_version='1.0-test',
+        cloud_protocol_version='1.1-test',
+        mcu_hw_version='1.0-test',
+        wifi_hw_version='1.0-test',
+        gsm_status_data=0,
+        wifi_status_data=0,
+        gprs_3g_active_data=1,
+        wifi_setup_progress_data=0,
+        battery_voltage='4567',
+        gsm_signal_level=100,
+        wifi_signal_level=100,
+    )
+
+
 async def test_reboot_switch_available_when_setup_times_out(
     hass: HomeAssistant, mock_g90alarm: AlarmMockT
 ) -> None:
@@ -109,6 +130,38 @@ async def test_reboot_switch_reuses_known_guid_after_setup_timeout(
         assert state.state == STATE_OFF
 
 
+@pytest.mark.usefixtures('mock_g90alarm')
+async def test_reboot_switch_reuses_guid_from_entry_title(
+    hass: HomeAssistant
+) -> None:
+    """
+    Tests that an existing entry titled with the panel GUID recreates the
+    GUID reboot entity when setup times out before host_guid is stored.
+    """
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={'ip_addr': 'dummy-ip'},
+        options={},
+        title='Dummy GUID',
+        entry_id="test_reboot_title_guid_timeout",
+    )
+    config_entry.add_to_hass(hass)
+    with patch(
+        'pyg90alarm.G90Alarm.get_host_info',
+        side_effect=G90TimeoutError,
+    ):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await allow_callbacks_to_complete(hass)
+
+        assert config_entry.state == ConfigEntryState.LOADED
+        entity_id = hass_get_entity_id_by_unique_id(
+            hass, 'switch', 'dummy_guid_reboot'
+        )
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_OFF
+
+
 async def test_reboot_switch_available_when_first_refresh_times_out(
     hass: HomeAssistant, mock_g90alarm: AlarmMockT
 ) -> None:
@@ -169,21 +222,7 @@ async def test_reboot_only_setup_recovers_when_panel_returns(
     )
     config_entry.add_to_hass(hass)
     host_info_available = False
-    host_info = G90HostInfo(
-        host_guid='Dummy GUID',
-        product_name='Dummy product',
-        wifi_protocol_version='1.0-test',
-        cloud_protocol_version='1.1-test',
-        mcu_hw_version='1.0-test',
-        wifi_hw_version='1.0-test',
-        gsm_status_data=0,
-        wifi_status_data=0,
-        gprs_3g_active_data=1,
-        wifi_setup_progress_data=0,
-        battery_voltage='4567',
-        gsm_signal_level=100,
-        wifi_signal_level=100,
-    )
+    host_info = _dummy_host_info()
 
     async def _get_host_info(*_args: object, **_kwargs: object) -> object:
         if not host_info_available:
@@ -215,3 +254,97 @@ async def test_reboot_only_setup_recovers_when_panel_returns(
     assert state is not None
     assert state.state == STATE_OFF
     assert hass.states.get('alarm_control_panel.dummy_guid') is not None
+
+
+async def test_entry_data_update_does_not_restart_notifications(
+    hass: HomeAssistant, mock_g90alarm: AlarmMockT
+) -> None:
+    """
+    Tests that storing the panel GUID does not reconfigure notifications.
+    """
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={'ip_addr': 'dummy-ip'},
+        options={},
+        entry_id="test_reboot_guid_persist_listener",
+    )
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await allow_callbacks_to_complete(hass)
+
+    listen_calls = mock_g90alarm.return_value.listen_notifications.call_count
+    hass.config_entries.async_update_entry(
+        config_entry,
+        data={**config_entry.data, 'note': 'unchanged-options'},
+    )
+    await allow_callbacks_to_complete(hass)
+
+    assert config_entry.state == ConfigEntryState.LOADED
+    assert (
+        mock_g90alarm.return_value.listen_notifications.call_count
+        == listen_calls
+    )
+
+
+@pytest.mark.usefixtures('mock_g90alarm')
+async def test_reboot_only_recovery_keeps_switch_when_reload_times_out(
+    hass: HomeAssistant
+) -> None:
+    """
+    Tests that a timeout while recovering from reboot-only setup keeps the
+    reboot switch loaded.
+    """
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={'ip_addr': 'dummy-ip'},
+        options={},
+        title=DOMAIN,
+        entry_id="test_reboot_recover_timeout",
+    )
+    config_entry.add_to_hass(hass)
+    host_info_available = False
+    notifications_available = True
+    host_info = _dummy_host_info()
+
+    async def _get_host_info(*_args: object, **_kwargs: object) -> object:
+        if not host_info_available:
+            raise G90TimeoutError
+        return host_info
+
+    async def _listen_notifications(
+        *_args: object, **_kwargs: object
+    ) -> None:
+        if not notifications_available:
+            raise G90TimeoutError
+
+    with (
+        patch(
+            'pyg90alarm.G90Alarm.get_host_info',
+            side_effect=_get_host_info,
+        ),
+        patch(
+            'pyg90alarm.G90Alarm.listen_notifications',
+            side_effect=_listen_notifications,
+        ),
+    ):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await allow_callbacks_to_complete(hass)
+
+        fallback_id = hass_get_entity_id_by_unique_id(
+            hass, 'switch', 'test_reboot_recover_timeout_reboot'
+        )
+        assert hass.states.get(fallback_id) is not None
+
+        host_info_available = True
+        notifications_available = False
+        await config_entry.runtime_data.async_refresh()
+        await allow_callbacks_to_complete(hass)
+
+        assert config_entry.state == ConfigEntryState.LOADED
+        entity_id = hass_get_entity_id_by_unique_id(
+            hass, 'switch', 'test_reboot_recover_timeout_reboot'
+        )
+        state = hass.states.get(entity_id)
+        assert state is not None
+        assert state.state == STATE_OFF
+        assert hass.states.get('alarm_control_panel.dummy_guid') is None

@@ -17,7 +17,6 @@ from pyg90alarm import (
 )
 
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed
@@ -89,30 +88,13 @@ class GsAlarmCoordinator(DataUpdateCoordinator[GsAlarmData]):
         if isinstance(stored_guid, str) and stored_guid:
             return stored_guid
 
-        # Existing installs stored the GUID as the entry title after the first
-        # successful setup. Reuse it only when the matching reboot entity
-        # already exists, so a default mock/config-flow title is not treated
-        # as a GUID.
+        # Successful setup stores the GUID as the entry title. Config flow
+        # titles a new entry with the domain name until that first success.
         title = self.config_entry.title
-        if not title or title == DOMAIN:
-            return None
+        if title and title != DOMAIN:
+            return title
 
-        entity_registry = er.async_get(self.hass)
-        reboot_unique_id = slugify(f'{title}_reboot')
-        entity_id = entity_registry.async_get_entity_id(
-            'switch', DOMAIN, reboot_unique_id
-        )
-        if entity_id is None:
-            return None
-
-        registry_entry = entity_registry.async_get(entity_id)
-        if (
-            registry_entry is None
-            or registry_entry.config_entry_id != self.config_entry.entry_id
-        ):
-            return None
-
-        return title
+        return None
 
     @property
     def known_guid(self) -> Optional[str]:
@@ -146,6 +128,29 @@ class GsAlarmCoordinator(DataUpdateCoordinator[GsAlarmData]):
         Identifier for logs when host info may be unavailable.
         """
         return self.known_guid or self.panel_host()
+
+    def reboot_identity_key(self) -> str:
+        """
+        Stable key for the reboot switch and its parent device.
+
+        Uses the panel GUID when it is known, otherwise the config entry ID.
+        """
+        if self.config_entry is None:
+            raise ValueError("Coordinator config entry is not set")
+        return self.known_guid or self.config_entry.entry_id
+
+    @staticmethod
+    def reboot_unique_id_for(identity: str) -> str:
+        """
+        Unique ID of the reboot switch for a GUID or fallback identity.
+        """
+        return slugify(f'{identity}_reboot')
+
+    def reboot_unique_id(self) -> str:
+        """
+        Unique ID of the reboot switch for the current identity.
+        """
+        return self.reboot_unique_id_for(self.reboot_identity_key())
 
     async def get_sia_config(self) -> Optional[G90SiaConfig]:
         """

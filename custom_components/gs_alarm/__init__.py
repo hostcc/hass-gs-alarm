@@ -20,7 +20,6 @@ from homeassistant.exceptions import (
 )
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from homeassistant.util import slugify
 
 from .const import (
     DOMAIN,
@@ -146,6 +145,28 @@ async def options_update_listener(
         raise ConfigEntryError(f"'{g90_client.host}': {repr(exc)}") from exc
 
 
+def _async_add_options_update_listener(entry: GsAlarmConfigEntry) -> None:
+    """
+    Reconfigure notifications only when config entry options change.
+
+    Home Assistant also notifies update listeners when entry data or title
+    change. Those updates must not restart the notifications listener.
+    """
+    applied_options = dict(entry.options)
+
+    async def _listener(
+        hass: HomeAssistant, updated_entry: GsAlarmConfigEntry
+    ) -> None:
+        nonlocal applied_options
+        current_options = dict(updated_entry.options)
+        if current_options == applied_options:
+            return
+        await options_update_listener(hass, updated_entry)
+        applied_options = current_options
+
+    entry.async_on_unload(entry.add_update_listener(_listener))
+
+
 def _persist_panel_guid(
     hass: HomeAssistant, entry: GsAlarmConfigEntry, guid: str
 ) -> None:
@@ -166,8 +187,10 @@ def _migrate_reboot_identity(
     """
     Move a fallback reboot entity and device onto the panel GUID.
     """
-    fallback_unique_id = slugify(f'{entry.entry_id}_reboot')
-    guid_unique_id = slugify(f'{guid}_reboot')
+    fallback_unique_id = GsAlarmCoordinator.reboot_unique_id_for(
+        entry.entry_id
+    )
+    guid_unique_id = GsAlarmCoordinator.reboot_unique_id_for(guid)
     entity_registry = er.async_get(hass)
     if fallback_unique_id != guid_unique_id:
         entity_id = entity_registry.async_get_entity_id(
@@ -198,10 +221,6 @@ async def _async_recover_from_reboot_only(
     Reload the entry after reboot-only setup once the panel answers again.
     """
     coordinator = entry.runtime_data
-    # The first successful refresh can finish while setup is still running.
-    while entry.state is ConfigEntryState.SETUP_IN_PROGRESS:
-        await asyncio.sleep(0)
-
     if (
         entry.state is not ConfigEntryState.LOADED
         or coordinator.data is None
@@ -211,10 +230,22 @@ async def _async_recover_from_reboot_only(
 
     guid = coordinator.data.host_info.host_guid
     try:
+        # Coordinator refresh can succeed while the notifications listener
+        # is still down. Reloading in that case would time out during setup
+        # and immediately recover again.
+        await _options_notifications_protocol(
+            coordinator.client, entry.options
+        )
         coordinator.remember_guid(guid)
         _migrate_reboot_identity(hass, entry, guid)
         _persist_panel_guid(hass, entry, guid)
         await hass.config_entries.async_reload(entry.entry_id)
+    except G90TimeoutError:
+        _LOGGER.warning(
+            "Timeout while recovering '%s'; keeping reboot switch only",
+            coordinator.panel_log_id()
+        )
+        coordinator.reboot_only = True
     except Exception:  # pylint: disable=broad-exception-caught
         _LOGGER.exception(
             "Failed to reload '%s' after the panel became reachable",
@@ -236,6 +267,8 @@ def _async_setup_reboot_only_recovery(
     def _handle_coordinator_update() -> None:
         if not coordinator.reboot_only:
             return
+        if entry.state is not ConfigEntryState.LOADED:
+            return
         if not coordinator.last_update_success or coordinator.data is None:
             return
 
@@ -244,11 +277,23 @@ def _async_setup_reboot_only_recovery(
             _async_recover_from_reboot_only(hass, entry)
         )
 
+    @callback
+    def _handle_entry_loaded() -> None:
+        if (
+            entry.state is not ConfigEntryState.LOADED
+            or not coordinator.reboot_only
+        ):
+            return
+        if coordinator.last_update_success and coordinator.data is not None:
+            _handle_coordinator_update()
+            return
+        # Try immediately after setup instead of waiting for the scan interval.
+        hass.async_create_task(coordinator.async_request_refresh())
+
     entry.async_on_unload(
         coordinator.async_add_listener(_handle_coordinator_update)
     )
-    # Try immediately instead of waiting for the scan interval.
-    hass.async_create_task(coordinator.async_request_refresh())
+    entry.async_on_unload(entry.async_on_state_change(_handle_entry_loaded))
 
 
 async def async_setup_entry(
@@ -285,6 +330,7 @@ async def async_setup_entry(
                 host
             )
             reboot_only = True
+            coordinator.reboot_only = True
     except G90Error as exc:
         raise ConfigEntryError(f"'{host}': {repr(exc)}") from exc
 
@@ -298,9 +344,7 @@ async def async_setup_entry(
             entry, REBOOT_ONLY_PLATFORMS
         )
         _async_setup_reboot_only_recovery(hass, entry)
-        entry.async_on_unload(
-            entry.add_update_listener(options_update_listener)
-        )
+        _async_add_options_update_listener(entry)
         return True
 
     # Should be called before coordinator initial refresh to have callbacks
@@ -312,7 +356,7 @@ async def async_setup_entry(
     # the reboot switch stays usable.
     await coordinator.async_refresh()
 
-    entry.async_on_unload(entry.add_update_listener(options_update_listener))
+    _async_add_options_update_listener(entry)
 
     return True
 
