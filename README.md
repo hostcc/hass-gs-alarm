@@ -86,6 +86,14 @@ supports them (some panels do not expose SIA/CID configuration).
 | Volume: Ring | Volume level for incoming call (Mute/Low/High), only available on panels with cellular support |
 | Volume: Speech | Volume level for speech announcements (Mute/Low/High) |
 
+## Reboot panel
+
+The **Reboot panel** diagnostic switch remains available when the panel is
+unreachable. If setup cannot load the other entities because the panel times
+out, the integration still exposes **Reboot panel** so you can try restarting
+the panel from Home Assistant. After the panel answers again, the integration
+loads the remaining entities.
+
 ## Renaming Sensors and Relays
 
 The integration allows you to rename sensors and relays directly from Home Assistant. Each sensor and relay device has a corresponding "Panel name" text entity that can be used to update the name on the alarm panel.

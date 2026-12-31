@@ -12,16 +12,20 @@ import logging
 from pyg90alarm import (
     G90Alarm, G90Error, G90TimeoutError,
 )
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryNotReady, ConfigEntryError
 )
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.util import slugify
 
 from .const import (
     DOMAIN,
     CONF_IP_ADDR,
+    CONF_HOST_GUID,
     CONF_NOTIFICATIONS_PROTOCOL,
     CONF_CLOUD_IP,
     CONF_CLOUD_PORT,
@@ -41,6 +45,7 @@ PLATFORMS = [
     "alarm_control_panel", "switch", "binary_sensor", "sensor", "select",
     "button", "text", "number"
 ]
+REBOOT_ONLY_PLATFORMS = ["switch"]
 
 
 async def _options_notifications_protocol(
@@ -141,6 +146,111 @@ async def options_update_listener(
         raise ConfigEntryError(f"'{g90_client.host}': {repr(exc)}") from exc
 
 
+def _persist_panel_guid(
+    hass: HomeAssistant, entry: GsAlarmConfigEntry, guid: str
+) -> None:
+    """
+    Store the panel GUID on the config entry and use it as the title.
+    """
+    data = dict(entry.data)
+    if data.get(CONF_HOST_GUID) == guid and entry.title == guid:
+        return
+
+    data[CONF_HOST_GUID] = guid
+    hass.config_entries.async_update_entry(entry, data=data, title=guid)
+
+
+def _migrate_reboot_identity(
+    hass: HomeAssistant, entry: GsAlarmConfigEntry, guid: str
+) -> None:
+    """
+    Move a fallback reboot entity and device onto the panel GUID.
+    """
+    fallback_unique_id = slugify(f'{entry.entry_id}_reboot')
+    guid_unique_id = slugify(f'{guid}_reboot')
+    entity_registry = er.async_get(hass)
+    if fallback_unique_id != guid_unique_id:
+        entity_id = entity_registry.async_get_entity_id(
+            'switch', DOMAIN, fallback_unique_id
+        )
+        if entity_id is not None:
+            entity_registry.async_update_entity(
+                entity_id, new_unique_id=guid_unique_id
+            )
+
+    device_registry = dr.async_get(hass)
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, entry.entry_id), entry.entry_id
+    )
+    if device is not None:
+        device_registry.async_update_device(
+            device.id,
+            new_identifiers={(DOMAIN, guid)},
+            name=guid,
+            serial_number=guid,
+        )
+
+
+async def _async_recover_from_reboot_only(
+    hass: HomeAssistant, entry: GsAlarmConfigEntry
+) -> None:
+    """
+    Reload the entry after reboot-only setup once the panel answers again.
+    """
+    coordinator = entry.runtime_data
+    # The first successful refresh can finish while setup is still running.
+    while entry.state is ConfigEntryState.SETUP_IN_PROGRESS:
+        await asyncio.sleep(0)
+
+    if (
+        entry.state is not ConfigEntryState.LOADED
+        or coordinator.data is None
+    ):
+        coordinator.reboot_only = True
+        return
+
+    guid = coordinator.data.host_info.host_guid
+    try:
+        coordinator.remember_guid(guid)
+        _migrate_reboot_identity(hass, entry, guid)
+        _persist_panel_guid(hass, entry, guid)
+        await hass.config_entries.async_reload(entry.entry_id)
+    except Exception:  # pylint: disable=broad-exception-caught
+        _LOGGER.exception(
+            "Failed to reload '%s' after the panel became reachable",
+            entry.entry_id
+        )
+        coordinator.reboot_only = True
+
+
+def _async_setup_reboot_only_recovery(
+    hass: HomeAssistant, entry: GsAlarmConfigEntry
+) -> None:
+    """
+    Poll the panel after reboot-only setup and reload when data returns.
+    """
+    coordinator = entry.runtime_data
+    coordinator.reboot_only = True
+
+    @callback
+    def _handle_coordinator_update() -> None:
+        if not coordinator.reboot_only:
+            return
+        if not coordinator.last_update_success or coordinator.data is None:
+            return
+
+        coordinator.reboot_only = False
+        hass.async_create_task(
+            _async_recover_from_reboot_only(hass, entry)
+        )
+
+    entry.async_on_unload(
+        coordinator.async_add_listener(_handle_coordinator_update)
+    )
+    # Try immediately instead of waiting for the scan interval.
+    hass.async_create_task(coordinator.async_request_refresh())
+
+
 async def async_setup_entry(
     hass: HomeAssistant, entry: GsAlarmConfigEntry
 ) -> bool:
@@ -156,37 +266,52 @@ async def async_setup_entry(
         # leave the notifications port bound.
         entry.async_on_unload(g90_client.close_notifications)
 
-        # Start the notifications listener before any local UDP commands.
-        # Some panel firmware times out on those commands if the cloud
-        # server is not connected, which is the case until this listener
-        # is bound.
-        await _options_notifications_protocol(g90_client, entry.options)
         coordinator = GsAlarmCoordinator(hass, entry, g90_client)
-        # Fetch essential data into the coordinator, since setting up the
-        # below platforms depend on it to generate IDs and device info
-        await coordinator.init_essential_data()
         entry.runtime_data = coordinator
-    except G90TimeoutError as exc:
-        raise ConfigEntryNotReady(
-            f"Timeout while connecting to '{host}'"
-        ) from exc
+
+        reboot_only = False
+        try:
+            # Start the notifications listener before any local UDP commands.
+            # Some panel firmware times out on those commands if the cloud
+            # server is not connected, which is the case until this listener
+            # is bound.
+            await _options_notifications_protocol(g90_client, entry.options)
+            # Fetch essential data into the coordinator, since setting up the
+            # below platforms depend on it to generate IDs and device info
+            await coordinator.init_essential_data()
+        except G90TimeoutError:
+            _LOGGER.warning(
+                "Timeout while connecting to '%s'; loading reboot switch only",
+                host
+            )
+            reboot_only = True
     except G90Error as exc:
         raise ConfigEntryError(f"'{host}': {repr(exc)}") from exc
+
+    if coordinator.known_guid is not None:
+        # Persist before the options listener is registered so the title/data
+        # update does not restart the notifications listener.
+        _persist_panel_guid(hass, entry, coordinator.known_guid)
+
+    if reboot_only:
+        await hass.config_entries.async_forward_entry_setups(
+            entry, REBOOT_ONLY_PLATFORMS
+        )
+        _async_setup_reboot_only_recovery(hass, entry)
+        entry.async_on_unload(
+            entry.add_update_listener(options_update_listener)
+        )
+        return True
 
     # Should be called before coordinator initial refresh to have callbacks
     # registered for sensor and device lists, otherwise corresponding HASS
     # entities won't get added
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    # Perform the initial data refresh
-    await entry.runtime_data.async_config_entry_first_refresh()
+    # Refresh without failing setup: other entities become unavailable, while
+    # the reboot switch stays usable.
+    await coordinator.async_refresh()
 
-    # Update the entry's title. Register the options listener afterwards so
-    # the title change does not restart the notifications listener that was
-    # already started above.
-    hass.config_entries.async_update_entry(
-        entry, title=coordinator.data.host_info.host_guid
-    )
     entry.async_on_unload(entry.add_update_listener(options_update_listener))
 
     return True

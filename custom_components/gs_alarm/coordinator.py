@@ -17,11 +17,13 @@ from pyg90alarm import (
 )
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed
 )
-from .const import DOMAIN, SCAN_INTERVAL
+from homeassistant.util import slugify
+from .const import DOMAIN, SCAN_INTERVAL, CONF_HOST_GUID, CONF_IP_ADDR
 if TYPE_CHECKING:
     from . import GsAlarmConfigEntry
 
@@ -72,6 +74,78 @@ class GsAlarmCoordinator(DataUpdateCoordinator[GsAlarmData]):
             update_interval=SCAN_INTERVAL,
         )
         self.client = g90_client
+        # True while setup loaded only the reboot switch after a panel timeout
+        self.reboot_only = False
+        self._known_guid: Optional[str] = self._guid_from_config_entry()
+
+    def _guid_from_config_entry(self) -> Optional[str]:
+        """
+        Return a previously stored panel GUID, if one is already known.
+        """
+        if self.config_entry is None:
+            return None
+
+        stored_guid = self.config_entry.data.get(CONF_HOST_GUID)
+        if isinstance(stored_guid, str) and stored_guid:
+            return stored_guid
+
+        # Existing installs stored the GUID as the entry title after the first
+        # successful setup. Reuse it only when the matching reboot entity
+        # already exists, so a default mock/config-flow title is not treated
+        # as a GUID.
+        title = self.config_entry.title
+        if not title or title == DOMAIN:
+            return None
+
+        entity_registry = er.async_get(self.hass)
+        reboot_unique_id = slugify(f'{title}_reboot')
+        entity_id = entity_registry.async_get_entity_id(
+            'switch', DOMAIN, reboot_unique_id
+        )
+        if entity_id is None:
+            return None
+
+        registry_entry = entity_registry.async_get(entity_id)
+        if (
+            registry_entry is None
+            or registry_entry.config_entry_id != self.config_entry.entry_id
+        ):
+            return None
+
+        return title
+
+    @property
+    def known_guid(self) -> Optional[str]:
+        """
+        Panel GUID when it is known from live data or a previous setup.
+        """
+        if self.data is not None and self.data.host_info:
+            return self.data.host_info.host_guid
+        return self._known_guid
+
+    def remember_guid(self, guid: str) -> None:
+        """
+        Remember the panel GUID after a successful host-info fetch.
+        """
+        self._known_guid = guid
+
+    def panel_host(self) -> str:
+        """
+        Configured panel host, used when the GUID is not known yet.
+        """
+        if self.config_entry is None:
+            return 'unknown'
+
+        host = self.config_entry.data.get(CONF_IP_ADDR)
+        if isinstance(host, str) and host:
+            return host
+        return 'unknown'
+
+    def panel_log_id(self) -> str:
+        """
+        Identifier for logs when host info may be unavailable.
+        """
+        return self.known_guid or self.panel_host()
 
     async def get_sia_config(self) -> Optional[G90SiaConfig]:
         """
@@ -109,6 +183,7 @@ class GsAlarmCoordinator(DataUpdateCoordinator[GsAlarmData]):
         """
         _LOGGER.info("Initializing coordinator with essential data")
         host_info = await self.client.get_host_info()
+        self.remember_guid(host_info.host_guid)
         host_status = await self.client.get_host_status()
         host_config = await self.client.host_config()
         net_config = await self.client.net_config()
@@ -139,10 +214,12 @@ class GsAlarmCoordinator(DataUpdateCoordinator[GsAlarmData]):
         """
         _LOGGER.debug("Updating coordinator")
         try:
+            host_info = await self.client.get_host_info()
+            self.remember_guid(host_info.host_guid)
             data = GsAlarmData(
                 sensors=await self.client.get_sensors(),
                 devices=await self.client.get_devices(),
-                host_info=await self.client.get_host_info(),
+                host_info=host_info,
                 host_status=await self.client.get_host_status(),
                 alert_config_flags=await self.client.get_alert_config(),
                 host_config=await self.client.host_config(),
@@ -159,7 +236,7 @@ class GsAlarmCoordinator(DataUpdateCoordinator[GsAlarmData]):
             return data
         except G90TimeoutError as exc:
             raise UpdateFailed(
-                f"Timeout updating panel '{self.data.host_info.host_guid}'",
+                f"Timeout updating panel '{self.panel_log_id()}'",
                 # Instruct coordinator to retry after the scan interval upon
                 # timeout
                 retry_after=SCAN_INTERVAL.total_seconds()

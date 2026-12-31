@@ -20,7 +20,7 @@ from homeassistant.util import dt
 from homeassistant.config_entries import ConfigEntryState
 import homeassistant.helpers.device_registry as dr
 
-from pyg90alarm import G90TimeoutError
+from pyg90alarm import G90TimeoutError, G90Error
 from custom_components.gs_alarm.const import DOMAIN
 from .conftest import (
     AlarmMockT, hass_get_state_by_unique_id, entry_ids_for_integration_devices,
@@ -655,12 +655,13 @@ async def test_setup_starts_notifications_before_udp_commands(
     'get_host_info',
     'get_sensors',
 ])
-async def test_setup_failure_closes_notifications_listener(
+async def test_setup_timeout_keeps_notifications_listener(
     hass: HomeAssistant, mock_g90alarm: AlarmMockT,
     failed_g90_method: str,
 ) -> None:
     """
-    Verifies a setup failure after the listener starts still closes it.
+    Verifies a panel timeout after the listener starts keeps the entry loaded
+    and does not close the notifications listener.
     """
     config_entry = MockConfigEntry(
         domain=DOMAIN,
@@ -679,7 +680,35 @@ async def test_setup_failure_closes_notifications_listener(
     await allow_callbacks_to_complete(hass)
 
     mock_client = mock_g90alarm.return_value
-    assert config_entry.state == ConfigEntryState.SETUP_RETRY
+    assert config_entry.state == ConfigEntryState.LOADED
+    mock_client.listen_notifications.assert_called()
+    mock_client.close_notifications.assert_not_called()
+
+
+async def test_setup_error_closes_notifications_listener(
+    hass: HomeAssistant, mock_g90alarm: AlarmMockT,
+) -> None:
+    """
+    Verifies a setup error after the listener starts still closes it.
+    """
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={'ip_addr': 'dummy-ip'},
+        options={
+            'notifications_protocol': 'local',
+        },
+        entry_id="test-listen-error"
+    )
+    config_entry.add_to_hass(hass)
+    with patch(
+        'pyg90alarm.G90Alarm.get_host_info',
+        side_effect=G90Error,
+    ):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+    await allow_callbacks_to_complete(hass)
+
+    mock_client = mock_g90alarm.return_value
+    assert config_entry.state == ConfigEntryState.SETUP_ERROR
     mock_client.listen_notifications.assert_called()
     mock_client.close_notifications.assert_called()
 
@@ -744,12 +773,12 @@ async def test_cloud_listener_binds_and_rebinds_same_port(
 
 @pytest.mark.g90real_notifications
 @pytest.mark.usefixtures('mock_g90alarm', 'socket_enabled')
-async def test_failed_setup_releases_cloud_listener_port(
+async def test_setup_timeout_keeps_cloud_listener_port(
     hass: HomeAssistant, unused_tcp_port: int,
 ) -> None:
     """
-    Verifies a setup timeout after listen releases the TCP port so retry
-    can bind it again.
+    Verifies a setup timeout after listen keeps the TCP port bound while
+    the reboot-only entry stays loaded, and unload still releases it.
     """
     port = unused_tcp_port
     config_entry = MockConfigEntry(
@@ -772,16 +801,42 @@ async def test_failed_setup_releases_cloud_listener_port(
         await hass.config_entries.async_setup(config_entry.entry_id)
         await allow_callbacks_to_complete(hass)
 
-    assert config_entry.state == ConfigEntryState.SETUP_RETRY
-    assert not _tcp_port_accepts_connections(port)
-
-    # Home Assistant retries SETUP_RETRY entries after a delay. The retry
-    # must be able to bind the same notifications port.
-    async_fire_time_changed(hass, dt.utcnow() + timedelta(seconds=10))
-    await allow_callbacks_to_complete(hass)
-
     assert config_entry.state == ConfigEntryState.LOADED
     assert _tcp_port_accepts_connections(port)
 
     await hass.config_entries.async_unload(config_entry.entry_id)
     await allow_callbacks_to_complete(hass)
+    assert not _tcp_port_accepts_connections(port)
+
+
+@pytest.mark.g90real_notifications
+@pytest.mark.usefixtures('mock_g90alarm', 'socket_enabled')
+async def test_failed_setup_releases_cloud_listener_port(
+    hass: HomeAssistant, unused_tcp_port: int,
+) -> None:
+    """
+    Verifies a setup error after listen releases the TCP port.
+    """
+    port = unused_tcp_port
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={'ip_addr': 'dummy-ip'},
+        options={
+            'notifications_protocol': 'cloud',
+            'cloud_ip': '127.0.0.1',
+            'cloud_port': port,
+            'cloud_local_port': port,
+        },
+        entry_id="test-real-listen-error"
+    )
+    config_entry.add_to_hass(hass)
+
+    with patch(
+        'pyg90alarm.G90Alarm.get_host_info',
+        side_effect=G90Error,
+    ):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await allow_callbacks_to_complete(hass)
+
+    assert config_entry.state == ConfigEntryState.SETUP_ERROR
+    assert not _tcp_port_accepts_connections(port)
