@@ -31,6 +31,22 @@ from pyg90alarm import (
 
 AlarmMockT = TypeVar('AlarmMockT', bound=AsyncMock)
 
+DUMMY_HOST_INFO = G90HostInfo(
+    host_guid='Dummy GUID',
+    product_name='Dummy product',
+    wifi_protocol_version='1.0-test',
+    cloud_protocol_version='1.1-test',
+    mcu_hw_version='1.0-test',
+    wifi_hw_version='1.0-test',
+    gsm_status_data=0,
+    wifi_status_data=0,
+    gprs_3g_active_data=1,
+    wifi_setup_progress_data=0,
+    battery_voltage='4567',
+    gsm_signal_level=100,
+    wifi_signal_level=100,
+)
+
 
 def pytest_configure(config: pytest.Config) -> None:
     """
@@ -126,21 +142,7 @@ def mock_g90alarm(request: pytest.FixtureRequest) -> Iterator[AlarmMockT]:
     }
 
     # Create host info return value
-    host_info = G90HostInfo(
-        host_guid='Dummy GUID',
-        product_name='Dummy product',
-        wifi_protocol_version='1.0-test',
-        cloud_protocol_version='1.1-test',
-        mcu_hw_version='1.0-test',
-        wifi_hw_version='1.0-test',
-        gsm_status_data=0,
-        wifi_status_data=0,
-        gprs_3g_active_data=1,
-        wifi_setup_progress_data=0,
-        battery_voltage='4567',
-        gsm_signal_level=100,
-        wifi_signal_level=100,
-    )
+    host_info = DUMMY_HOST_INFO
 
     async def sensor_list_fetch(
         *_args: Any, **_kwargs: Any

@@ -20,34 +20,15 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.components.switch.const import (
     DOMAIN as SWITCH_DOMAIN
 )
+from homeassistant.helpers import entity_registry as er
 
-from pyg90alarm import G90HostInfo, G90TimeoutError
+from pyg90alarm import G90TimeoutError
 
 from custom_components.gs_alarm.const import DOMAIN, CONF_HOST_GUID
 from .conftest import (
-    AlarmMockT, hass_get_entity_id_by_unique_id, allow_callbacks_to_complete,
+    AlarmMockT, DUMMY_HOST_INFO, hass_get_entity_id_by_unique_id,
+    allow_callbacks_to_complete,
 )
-
-
-def _dummy_host_info() -> G90HostInfo:
-    """
-    Host info returned by the mocked panel after it becomes reachable.
-    """
-    return G90HostInfo(
-        host_guid='Dummy GUID',
-        product_name='Dummy product',
-        wifi_protocol_version='1.0-test',
-        cloud_protocol_version='1.1-test',
-        mcu_hw_version='1.0-test',
-        wifi_hw_version='1.0-test',
-        gsm_status_data=0,
-        wifi_status_data=0,
-        gprs_3g_active_data=1,
-        wifi_setup_progress_data=0,
-        battery_voltage='4567',
-        gsm_signal_level=100,
-        wifi_signal_level=100,
-    )
 
 
 async def test_reboot_switch_available_when_setup_times_out(
@@ -131,21 +112,33 @@ async def test_reboot_switch_reuses_known_guid_after_setup_timeout(
 
 
 @pytest.mark.usefixtures('mock_g90alarm')
-async def test_reboot_switch_reuses_guid_from_entry_title(
+async def test_reboot_switch_reuses_guid_from_parent_device(
     hass: HomeAssistant
 ) -> None:
     """
-    Tests that an existing entry titled with the panel GUID recreates the
-    GUID reboot switch when setup times out before host_guid is stored.
+    Tests that an older install with a GUID parent device recreates the
+    GUID reboot switch after a rename, even when host_guid is not stored.
     """
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         data={'ip_addr': 'dummy-ip'},
         options={},
-        title='Dummy GUID',
-        entry_id="test_reboot_title_guid_timeout",
+        entry_id="test_reboot_parent_device_guid_timeout",
     )
     config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await allow_callbacks_to_complete(hass)
+    assert config_entry.data[CONF_HOST_GUID] == 'Dummy GUID'
+
+    await hass.config_entries.async_unload(config_entry.entry_id)
+    await allow_callbacks_to_complete(hass)
+
+    data = dict(config_entry.data)
+    data.pop(CONF_HOST_GUID)
+    hass.config_entries.async_update_entry(
+        config_entry, data=data, title='Home Alarm'
+    )
+
     with patch(
         'pyg90alarm.G90Alarm.get_host_info',
         side_effect=G90TimeoutError,
@@ -160,6 +153,42 @@ async def test_reboot_switch_reuses_guid_from_entry_title(
         state = hass.states.get(entity_id)
         assert state is not None
         assert state.state == STATE_OFF
+
+
+@pytest.mark.usefixtures('mock_g90alarm')
+async def test_reboot_switch_ignores_renamed_title_without_guid(
+    hass: HomeAssistant
+) -> None:
+    """
+    Tests that a renamed entry title is not treated as the panel GUID when
+    host_guid is absent and no parent device exists yet.
+    """
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={'ip_addr': 'dummy-ip'},
+        options={},
+        title='Home Alarm',
+        entry_id="test_reboot_renamed_title_timeout",
+    )
+    config_entry.add_to_hass(hass)
+    with patch(
+        'pyg90alarm.G90Alarm.get_host_info',
+        side_effect=G90TimeoutError,
+    ):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await allow_callbacks_to_complete(hass)
+
+        assert config_entry.state == ConfigEntryState.LOADED
+        fallback_id = hass_get_entity_id_by_unique_id(
+            hass, 'switch', 'test_reboot_renamed_title_timeout_reboot'
+        )
+        state = hass.states.get(fallback_id)
+        assert state is not None
+        assert state.state == STATE_OFF
+        entity_registry = er.async_get(hass)
+        assert entity_registry.async_get_entity_id(
+            'switch', DOMAIN, 'home_alarm_reboot'
+        ) is None
 
 
 async def test_reboot_switch_available_when_first_refresh_times_out(
@@ -222,7 +251,7 @@ async def test_reboot_switch_only_setup_recovers_when_panel_returns(
     )
     config_entry.add_to_hass(hass)
     host_info_available = False
-    host_info = _dummy_host_info()
+    host_info = DUMMY_HOST_INFO
 
     async def _get_host_info(*_args: object, **_kwargs: object) -> object:
         if not host_info_available:
@@ -304,7 +333,7 @@ async def test_reboot_switch_only_recovery_keeps_switch_when_reload_times_out(
     config_entry.add_to_hass(hass)
     host_info_available = False
     notifications_available = True
-    host_info = _dummy_host_info()
+    host_info = DUMMY_HOST_INFO
 
     async def _get_host_info(*_args: object, **_kwargs: object) -> object:
         if not host_info_available:

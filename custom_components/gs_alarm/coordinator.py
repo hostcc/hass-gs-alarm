@@ -17,11 +17,11 @@ from pyg90alarm import (
 )
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed
 )
-from homeassistant.util import slugify
 from .const import DOMAIN, SCAN_INTERVAL, CONF_HOST_GUID, CONF_IP_ADDR
 if TYPE_CHECKING:
     from . import GsAlarmConfigEntry
@@ -73,8 +73,8 @@ class GsAlarmCoordinator(DataUpdateCoordinator[GsAlarmData]):
             update_interval=SCAN_INTERVAL,
         )
         self.client = g90_client
-        # True while setup loaded only the reboot switch after a panel timeout
-        self.reboot_switch_only = False
+        # True while reboot-switch-only recovery is migrating and reloading
+        self.reboot_switch_recovery_in_progress = False
         self._known_guid: Optional[str] = self._guid_from_config_entry()
 
     def _guid_from_config_entry(self) -> Optional[str]:
@@ -88,11 +88,26 @@ class GsAlarmCoordinator(DataUpdateCoordinator[GsAlarmData]):
         if isinstance(stored_guid, str) and stored_guid:
             return stored_guid
 
-        # Successful setup stores the GUID as the entry title. Config flow
-        # titles a new entry with the domain name until that first success.
-        title = self.config_entry.title
-        if title and title != DOMAIN:
-            return title
+        return self._guid_from_parent_device()
+
+    def _guid_from_parent_device(self) -> Optional[str]:
+        """
+        Return the GUID from an existing parent panel device, if present.
+
+        The parent device identifier is ``(gs_alarm, serial_number)``. Child
+        sensor and relay devices reuse the GUID as serial number, but their
+        identifiers are entity unique IDs.
+        """
+        if self.config_entry is None:
+            return None
+
+        registry = dr.async_get(self.hass)
+        for device in dr.async_entries_for_config_entry(
+            registry, self.config_entry.entry_id
+        ):
+            serial = device.serial_number
+            if serial and (DOMAIN, serial) in device.identifiers:
+                return serial
 
         return None
 
@@ -101,7 +116,7 @@ class GsAlarmCoordinator(DataUpdateCoordinator[GsAlarmData]):
         """
         Panel GUID when it is known from live data or a previous setup.
         """
-        if self.data is not None and self.data.host_info:
+        if self.data is not None:
             return self.data.host_info.host_guid
         return self._known_guid
 
@@ -110,6 +125,35 @@ class GsAlarmCoordinator(DataUpdateCoordinator[GsAlarmData]):
         Remember the panel GUID after a successful host-info fetch.
         """
         self._known_guid = guid
+
+    def persist_known_guid(self) -> None:
+        """
+        Store the known panel GUID on the config entry and use it as the title.
+        """
+        guid = self.known_guid
+        if guid is None or self.config_entry is None:
+            return
+
+        data = dict(self.config_entry.data)
+        if (
+            data.get(CONF_HOST_GUID) == guid
+            and self.config_entry.title == guid
+        ):
+            return
+
+        data[CONF_HOST_GUID] = guid
+        self.hass.config_entries.async_update_entry(
+            self.config_entry, data=data, title=guid
+        )
+
+    def panel_guid(self) -> str:
+        """
+        Known panel GUID used by entities that require live host info.
+        """
+        guid = self.known_guid
+        if not guid:
+            raise ValueError("Panel GUID is not known")
+        return guid
 
     def panel_host(self) -> str:
         """
@@ -129,30 +173,16 @@ class GsAlarmCoordinator(DataUpdateCoordinator[GsAlarmData]):
         """
         return self.known_guid or self.panel_host()
 
-    def reboot_switch_identity_key(self) -> str:
+    def panel_identity_key(self) -> str:
         """
-        Stable key for the reboot switch and its parent device.
+        Stable key for the reboot switch and parent panel device when live
+        host info is missing.
 
         Uses the panel GUID when it is known, otherwise the config entry ID.
         """
         if self.config_entry is None:
             raise ValueError("Coordinator config entry is not set")
         return self.known_guid or self.config_entry.entry_id
-
-    @staticmethod
-    def reboot_switch_unique_id_for(identity: str) -> str:
-        """
-        Unique ID of the reboot switch for a GUID or fallback identity.
-        """
-        return slugify(f'{identity}_reboot')
-
-    def reboot_switch_unique_id(self) -> str:
-        """
-        Unique ID of the reboot switch for the current identity.
-        """
-        return self.reboot_switch_unique_id_for(
-            self.reboot_switch_identity_key()
-        )
 
     async def get_sia_config(self) -> Optional[G90SiaConfig]:
         """
