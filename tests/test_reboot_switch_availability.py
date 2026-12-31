@@ -98,7 +98,7 @@ async def test_reboot_switch_reuses_known_guid_after_setup_timeout(
 ) -> None:
     """
     Tests that a later setup timeout recreates the existing GUID reboot
-    entity instead of a fallback one.
+    switch instead of a fallback one.
     """
     config_entry = MockConfigEntry(
         domain=DOMAIN,
@@ -136,7 +136,7 @@ async def test_reboot_switch_reuses_guid_from_entry_title(
 ) -> None:
     """
     Tests that an existing entry titled with the panel GUID recreates the
-    GUID reboot entity when setup times out before host_guid is stored.
+    GUID reboot switch when setup times out before host_guid is stored.
     """
     config_entry = MockConfigEntry(
         domain=DOMAIN,
@@ -185,12 +185,12 @@ async def test_reboot_switch_available_when_first_refresh_times_out(
 
         assert config_entry.state == ConfigEntryState.LOADED
 
-        reboot_id = hass_get_entity_id_by_unique_id(
+        reboot_switch_id = hass_get_entity_id_by_unique_id(
             hass, 'switch', 'dummy_guid_reboot'
         )
-        reboot_state = hass.states.get(reboot_id)
-        assert reboot_state is not None
-        assert reboot_state.state == STATE_OFF
+        reboot_switch_state = hass.states.get(reboot_switch_id)
+        assert reboot_switch_state is not None
+        assert reboot_switch_state.state == STATE_OFF
 
         panel_state = hass.states.get('alarm_control_panel.dummy_guid')
         assert panel_state is not None
@@ -199,19 +199,19 @@ async def test_reboot_switch_available_when_first_refresh_times_out(
         await hass.services.async_call(
             SWITCH_DOMAIN,
             SERVICE_TURN_ON,
-            {ATTR_ENTITY_ID: reboot_id},
+            {ATTR_ENTITY_ID: reboot_switch_id},
             blocking=True,
         )
         mock_g90alarm.return_value.reboot.assert_called_once()
 
 
 @pytest.mark.usefixtures('mock_g90alarm')
-async def test_reboot_only_setup_recovers_when_panel_returns(
+async def test_reboot_switch_only_setup_recovers_when_panel_returns(
     hass: HomeAssistant
 ) -> None:
     """
-    Tests that reboot-only setup migrates the fallback reboot entity and
-    loads the remaining platforms once the panel answers again.
+    Tests that reboot-switch-only setup migrates the fallback reboot switch
+    and loads the remaining platforms once the panel answers again.
     """
     config_entry = MockConfigEntry(
         domain=DOMAIN,
@@ -287,12 +287,12 @@ async def test_entry_data_update_does_not_restart_notifications(
 
 
 @pytest.mark.usefixtures('mock_g90alarm')
-async def test_reboot_only_recovery_keeps_switch_when_reload_times_out(
+async def test_reboot_switch_only_recovery_keeps_switch_when_reload_times_out(
     hass: HomeAssistant
 ) -> None:
     """
-    Tests that a timeout while recovering from reboot-only setup keeps the
-    reboot switch loaded.
+    Tests that a timeout while recovering from reboot-switch-only setup
+    keeps the reboot switch loaded.
     """
     config_entry = MockConfigEntry(
         domain=DOMAIN,

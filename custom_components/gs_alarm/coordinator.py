@@ -74,7 +74,7 @@ class GsAlarmCoordinator(DataUpdateCoordinator[GsAlarmData]):
         )
         self.client = g90_client
         # True while setup loaded only the reboot switch after a panel timeout
-        self.reboot_only = False
+        self.reboot_switch_only = False
         self._known_guid: Optional[str] = self._guid_from_config_entry()
 
     def _guid_from_config_entry(self) -> Optional[str]:
@@ -129,7 +129,7 @@ class GsAlarmCoordinator(DataUpdateCoordinator[GsAlarmData]):
         """
         return self.known_guid or self.panel_host()
 
-    def reboot_identity_key(self) -> str:
+    def reboot_switch_identity_key(self) -> str:
         """
         Stable key for the reboot switch and its parent device.
 
@@ -140,17 +140,19 @@ class GsAlarmCoordinator(DataUpdateCoordinator[GsAlarmData]):
         return self.known_guid or self.config_entry.entry_id
 
     @staticmethod
-    def reboot_unique_id_for(identity: str) -> str:
+    def reboot_switch_unique_id_for(identity: str) -> str:
         """
         Unique ID of the reboot switch for a GUID or fallback identity.
         """
         return slugify(f'{identity}_reboot')
 
-    def reboot_unique_id(self) -> str:
+    def reboot_switch_unique_id(self) -> str:
         """
         Unique ID of the reboot switch for the current identity.
         """
-        return self.reboot_unique_id_for(self.reboot_identity_key())
+        return self.reboot_switch_unique_id_for(
+            self.reboot_switch_identity_key()
+        )
 
     async def get_sia_config(self) -> Optional[G90SiaConfig]:
         """

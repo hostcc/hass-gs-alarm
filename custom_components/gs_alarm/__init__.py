@@ -44,7 +44,7 @@ PLATFORMS = [
     "alarm_control_panel", "switch", "binary_sensor", "sensor", "select",
     "button", "text", "number"
 ]
-REBOOT_ONLY_PLATFORMS = ["switch"]
+REBOOT_SWITCH_ONLY_PLATFORMS = ["switch"]
 
 
 async def _options_notifications_protocol(
@@ -181,16 +181,16 @@ def _persist_panel_guid(
     hass.config_entries.async_update_entry(entry, data=data, title=guid)
 
 
-def _migrate_reboot_identity(
+def _migrate_reboot_switch_identity(
     hass: HomeAssistant, entry: GsAlarmConfigEntry, guid: str
 ) -> None:
     """
-    Move a fallback reboot entity and device onto the panel GUID.
+    Move a fallback reboot switch and its device onto the panel GUID.
     """
-    fallback_unique_id = GsAlarmCoordinator.reboot_unique_id_for(
+    fallback_unique_id = GsAlarmCoordinator.reboot_switch_unique_id_for(
         entry.entry_id
     )
-    guid_unique_id = GsAlarmCoordinator.reboot_unique_id_for(guid)
+    guid_unique_id = GsAlarmCoordinator.reboot_switch_unique_id_for(guid)
     entity_registry = er.async_get(hass)
     if fallback_unique_id != guid_unique_id:
         entity_id = entity_registry.async_get_entity_id(
@@ -214,18 +214,18 @@ def _migrate_reboot_identity(
         )
 
 
-async def _async_recover_from_reboot_only(
+async def _async_recover_from_reboot_switch_only(
     hass: HomeAssistant, entry: GsAlarmConfigEntry
 ) -> None:
     """
-    Reload the entry after reboot-only setup once the panel answers again.
+    Reload the entry after reboot-switch-only setup once the panel answers.
     """
     coordinator = entry.runtime_data
     if (
         entry.state is not ConfigEntryState.LOADED
         or coordinator.data is None
     ):
-        coordinator.reboot_only = True
+        coordinator.reboot_switch_only = True
         return
 
     guid = coordinator.data.host_info.host_guid
@@ -237,7 +237,7 @@ async def _async_recover_from_reboot_only(
             coordinator.client, entry.options
         )
         coordinator.remember_guid(guid)
-        _migrate_reboot_identity(hass, entry, guid)
+        _migrate_reboot_switch_identity(hass, entry, guid)
         _persist_panel_guid(hass, entry, guid)
         await hass.config_entries.async_reload(entry.entry_id)
     except G90TimeoutError:
@@ -245,43 +245,44 @@ async def _async_recover_from_reboot_only(
             "Timeout while recovering '%s'; keeping reboot switch only",
             coordinator.panel_log_id()
         )
-        coordinator.reboot_only = True
+        coordinator.reboot_switch_only = True
     except Exception:  # pylint: disable=broad-exception-caught
         _LOGGER.exception(
             "Failed to reload '%s' after the panel became reachable",
             entry.entry_id
         )
-        coordinator.reboot_only = True
+        coordinator.reboot_switch_only = True
 
 
-def _async_setup_reboot_only_recovery(
+def _async_setup_reboot_switch_only_recovery(
     hass: HomeAssistant, entry: GsAlarmConfigEntry
 ) -> None:
     """
-    Poll the panel after reboot-only setup and reload when data returns.
+    Poll the panel after reboot-switch-only setup and reload when data
+    returns.
     """
     coordinator = entry.runtime_data
-    coordinator.reboot_only = True
+    coordinator.reboot_switch_only = True
 
     @callback
     def _handle_coordinator_update() -> None:
-        if not coordinator.reboot_only:
+        if not coordinator.reboot_switch_only:
             return
         if entry.state is not ConfigEntryState.LOADED:
             return
         if not coordinator.last_update_success or coordinator.data is None:
             return
 
-        coordinator.reboot_only = False
+        coordinator.reboot_switch_only = False
         hass.async_create_task(
-            _async_recover_from_reboot_only(hass, entry)
+            _async_recover_from_reboot_switch_only(hass, entry)
         )
 
     @callback
     def _handle_entry_loaded() -> None:
         if (
             entry.state is not ConfigEntryState.LOADED
-            or not coordinator.reboot_only
+            or not coordinator.reboot_switch_only
         ):
             return
         if coordinator.last_update_success and coordinator.data is not None:
@@ -314,7 +315,7 @@ async def async_setup_entry(
         coordinator = GsAlarmCoordinator(hass, entry, g90_client)
         entry.runtime_data = coordinator
 
-        reboot_only = False
+        reboot_switch_only = False
         try:
             # Start the notifications listener before any local UDP commands.
             # Some panel firmware times out on those commands if the cloud
@@ -329,8 +330,8 @@ async def async_setup_entry(
                 "Timeout while connecting to '%s'; loading reboot switch only",
                 host
             )
-            reboot_only = True
-            coordinator.reboot_only = True
+            reboot_switch_only = True
+            coordinator.reboot_switch_only = True
     except G90Error as exc:
         raise ConfigEntryError(f"'{host}': {repr(exc)}") from exc
 
@@ -339,11 +340,11 @@ async def async_setup_entry(
         # update does not restart the notifications listener.
         _persist_panel_guid(hass, entry, coordinator.known_guid)
 
-    if reboot_only:
+    if reboot_switch_only:
         await hass.config_entries.async_forward_entry_setups(
-            entry, REBOOT_ONLY_PLATFORMS
+            entry, REBOOT_SWITCH_ONLY_PLATFORMS
         )
-        _async_setup_reboot_only_recovery(hass, entry)
+        _async_setup_reboot_switch_only_recovery(hass, entry)
         _async_add_options_update_listener(entry)
         return True
 

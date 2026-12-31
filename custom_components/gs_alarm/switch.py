@@ -43,9 +43,9 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback
 ) -> None:
     """Set up a config entry."""
-    # Panel timeout during setup leaves the entry in reboot-only mode. Only
-    # the reboot switch can be created until a later refresh recovers.
-    if entry.runtime_data.reboot_only:
+    # Panel timeout during setup leaves the entry in reboot-switch-only mode.
+    # Only the reboot switch can be created until a later refresh recovers.
+    if entry.runtime_data.reboot_switch_only:
         async_add_entities([G90RebootSwitch(entry.runtime_data)])
         return
 
@@ -219,8 +219,8 @@ class GsAlarmSwitchStandaloneEntity(
 ):
     # pylint: disable=abstract-method,too-many-ancestors
     """
-    Switch without coordinator participation (e.g. reboot); supplies platform
-    domain for entity ID generation.
+    Switch without coordinator participation (e.g. reboot switch); supplies
+    platform domain for entity ID generation.
     """
     ENTITY_DOMAIN = SWITCH_DOMAIN
 
@@ -548,7 +548,7 @@ class G90RebootSwitch(GsAlarmSwitchStandaloneEntity):
 
     def __init__(self, coordinator: GsAlarmCoordinator) -> None:
         self._client = coordinator.client
-        self._attr_unique_id = coordinator.reboot_unique_id()
+        self._attr_unique_id = coordinator.reboot_switch_unique_id()
         self.entity_id = f'{SWITCH_DOMAIN}.{self._attr_unique_id}'
         if coordinator.data is not None:
             # The entity is bound to the HASS device for the alarm panel itself
@@ -574,7 +574,7 @@ class G90RebootSwitch(GsAlarmSwitchStandaloneEntity):
         if coordinator.config_entry is None:
             raise ValueError("Coordinator config entry is not set")
 
-        identity = coordinator.reboot_identity_key()
+        identity = coordinator.reboot_switch_identity_key()
         guid = coordinator.known_guid
         info = DeviceInfo(
             identifiers={(DOMAIN, identity)},

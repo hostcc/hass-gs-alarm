@@ -778,7 +778,7 @@ async def test_setup_timeout_keeps_cloud_listener_port(
 ) -> None:
     """
     Verifies a setup timeout after listen keeps the TCP port bound while
-    the reboot-only entry stays loaded, and unload still releases it.
+    the reboot-switch-only entry stays loaded, and unload still releases it.
     """
     port = unused_tcp_port
     config_entry = MockConfigEntry(
