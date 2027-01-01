@@ -1,6 +1,6 @@
 flake8==7.5.0
 pylint==4.2.1
-pytest-homeassistant==2026.12.3
+pytest-homeassistant==2026.12.4
 mypy[reports]==2.5.0
 pyg90alarm==3.2.0
 pytest-cov==7.1.0
