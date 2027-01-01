@@ -146,15 +146,6 @@ class GsAlarmCoordinator(DataUpdateCoordinator[GsAlarmData]):
             self.config_entry, data=data, title=guid
         )
 
-    def panel_guid(self) -> str:
-        """
-        Known panel GUID used by entities that require live host info.
-        """
-        guid = self.known_guid
-        if not guid:
-            raise ValueError("Panel GUID is not known")
-        return guid
-
     def panel_host(self) -> str:
         """
         Configured panel host, used when the GUID is not known yet.
@@ -175,7 +166,7 @@ class GsAlarmCoordinator(DataUpdateCoordinator[GsAlarmData]):
 
     def panel_identity_key(self) -> str:
         """
-        Stable key for the reboot switch and parent panel device when live
+        Stable key for entity IDs and the parent panel device when live
         host info is missing.
 
         Uses the panel GUID when it is known, otherwise the config entry ID.

@@ -13,7 +13,6 @@ from homeassistant.components.switch import SwitchEntity
 from homeassistant.components.switch.const import DOMAIN as SWITCH_DOMAIN
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.util import slugify
 
 from pyg90alarm import (
     G90Device, G90Sensor, G90Error, G90TimeoutError,
@@ -543,35 +542,6 @@ class G90RebootSwitch(GsAlarmSwitchStandaloneEntity):
     # pylint: disable=too-many-instance-attributes
     UNIQUE_ID_FMT = "{guid}_reboot"
     ENTITY_ID_FMT = "{guid}_reboot"
-
-    @classmethod
-    def unique_id_for_identity(cls, identity: str) -> str:
-        """
-        Unique ID of the reboot switch for a GUID or fallback identity.
-        """
-        if cls.UNIQUE_ID_FMT is None:
-            raise NotImplementedError("UNIQUE_ID_FMT is not defined")
-        return slugify(cls.UNIQUE_ID_FMT.format(guid=identity))
-
-    @classmethod
-    def generate_unique_id(
-        cls, coordinator: GsAlarmCoordinator, obj: Any = None
-    ) -> str:
-        """
-        Generate unique ID from the GUID, or the config entry ID fallback.
-        """
-        return cls.unique_id_for_identity(coordinator.panel_identity_key())
-
-    @classmethod
-    def generate_entity_id(
-        cls, coordinator: GsAlarmCoordinator, obj: Any = None
-    ) -> str:
-        """
-        Generate entity ID from the GUID, or the config entry ID fallback.
-        """
-        if not cls.ENTITY_DOMAIN:
-            raise NotImplementedError("ENTITY_DOMAIN is not defined")
-        return f'{cls.ENTITY_DOMAIN}.{cls.generate_unique_id(coordinator)}'
 
     def __init__(self, coordinator: GsAlarmCoordinator) -> None:
         self._client = coordinator.client

@@ -73,6 +73,27 @@ class GSAlarmGenerateIDsMixinBase(ABC):
         """
 
     @classmethod
+    def unique_id_for_identity(
+        cls, identity: str,
+        placeholders: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """
+        Unique ID for a GUID or fallback identity, without a coordinator.
+
+        :param identity: The GUID or fallback identity to format.
+        :param placeholders: Optional extra placeholders for the unique ID.
+        :return: The generated unique ID.
+        """
+        if not cls.UNIQUE_ID_FMT:
+            raise NotImplementedError("UNIQUE_ID_FMT is not defined")
+
+        return slugify(
+            cls.UNIQUE_ID_FMT.format(
+                guid=identity, **(placeholders or {})
+            )
+        )
+
+    @classmethod
     def generate_unique_id_with_placeholders(
         cls, coordinator: GsAlarmCoordinator,
         placeholders: Dict[str, Any]
@@ -85,13 +106,8 @@ class GSAlarmGenerateIDsMixinBase(ABC):
             the unique ID.
         :return: The generated unique ID.
         """
-        if not cls.UNIQUE_ID_FMT:
-            raise NotImplementedError("UNIQUE_ID_FMT is not defined")
-
-        return slugify(
-            cls.UNIQUE_ID_FMT.format(
-                guid=coordinator.panel_guid(), **placeholders
-            )
+        return cls.unique_id_for_identity(
+            coordinator.panel_identity_key(), placeholders
         )
 
     @classmethod
@@ -118,7 +134,7 @@ class GSAlarmGenerateIDsMixinBase(ABC):
         # integration domain.
         return f'{cls.ENTITY_DOMAIN}.{slugify(
             cls.ENTITY_ID_FMT.format(
-                guid=coordinator.panel_guid(), **placeholders
+                guid=coordinator.panel_identity_key(), **placeholders
             )
         )}'
 
