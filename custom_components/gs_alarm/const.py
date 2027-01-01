@@ -8,6 +8,7 @@ MANUFACTURER = "Golden Security"
 
 # Configuration options
 CONF_IP_ADDR = "ip_addr"
+CONF_HOST_GUID = "host_guid"
 CONF_CLOUD_IP = "cloud_ip"
 CONF_CLOUD_PORT = "cloud_port"
 CONF_CLOUD_LOCAL_PORT = "cloud_local_port"

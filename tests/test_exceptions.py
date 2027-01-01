@@ -40,12 +40,12 @@ from .conftest import (
 
 @pytest.mark.parametrize(
     "failed_g90_method,simulated_error,expected_entry_state", [
-        ('get_host_info', G90TimeoutError, ConfigEntryState.SETUP_RETRY),
+        ('get_host_info', G90TimeoutError, ConfigEntryState.LOADED),
         ('get_host_info', G90Error, ConfigEntryState.SETUP_ERROR),
-        ('get_devices', G90TimeoutError, ConfigEntryState.SETUP_RETRY),
-        ('get_devices', G90Error, ConfigEntryState.SETUP_RETRY),
-        ('get_sensors', G90TimeoutError, ConfigEntryState.SETUP_RETRY),
-        ('get_sensors', G90Error, ConfigEntryState.SETUP_RETRY),
+        ('get_devices', G90TimeoutError, ConfigEntryState.LOADED),
+        ('get_devices', G90Error, ConfigEntryState.LOADED),
+        ('get_sensors', G90TimeoutError, ConfigEntryState.LOADED),
+        ('get_sensors', G90Error, ConfigEntryState.LOADED),
         # The simulated errors below will trigger inside entry update listener,
         # and won't result in state being error
         (

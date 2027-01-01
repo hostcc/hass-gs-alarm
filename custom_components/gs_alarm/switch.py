@@ -40,6 +40,12 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback
 ) -> None:
     """Set up a config entry."""
+    # Without essential panel data only the reboot switch can be created.
+    # Other switches need host info for unique IDs and device links.
+    if entry.runtime_data.data is None:
+        async_add_entities([G90RebootSwitch(entry.runtime_data)])
+        return
+
     def device_list_change_callback(device: G90Device, added: bool) -> None:
         # Add switch entity for the relay if it was added
         if added:
@@ -210,8 +216,8 @@ class GsAlarmSwitchStandaloneEntity(
 ):
     # pylint: disable=abstract-method,too-many-ancestors
     """
-    Switch without coordinator participation (e.g. reboot); supplies platform
-    domain for entity ID generation.
+    Switch without coordinator participation (e.g. reboot switch); supplies
+    platform domain for entity ID generation.
     """
     ENTITY_DOMAIN = SWITCH_DOMAIN
 
@@ -539,7 +545,6 @@ class G90RebootSwitch(GsAlarmSwitchStandaloneEntity):
 
     def __init__(self, coordinator: GsAlarmCoordinator) -> None:
         self._client = coordinator.client
-        # Generate unique ID and entity ID
         self._attr_unique_id = self.generate_unique_id(coordinator)
         self.entity_id = self.generate_entity_id(coordinator)
         # The entity is bound to the HASS device for the alarm panel itself
