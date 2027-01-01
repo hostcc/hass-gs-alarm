@@ -111,16 +111,15 @@ class GSAlarmGenerateIDsMixinBase(ABC):
         )
 
     @classmethod
-    def generate_entity_id_with_placeholders(
-        cls, coordinator: GsAlarmCoordinator,
-        placeholders: Dict[str, Any]
+    def entity_id_for_identity(
+        cls, identity: str,
+        placeholders: Optional[Dict[str, Any]] = None,
     ) -> str:
         """
-        Generate entity ID for the entity using provided placeholders.
+        Entity ID for a GUID or fallback identity, without a coordinator.
 
-        :param coordinator: The coordinator to use.
-        :param placeholders: A dictionary of placeholders to format
-            the entity ID.
+        :param identity: The GUID or fallback identity to format.
+        :param placeholders: Optional extra placeholders for the entity ID.
         :return: The generated entity ID.
         """
         if not cls.ENTITY_ID_FMT:
@@ -134,9 +133,26 @@ class GSAlarmGenerateIDsMixinBase(ABC):
         # integration domain.
         return f'{cls.ENTITY_DOMAIN}.{slugify(
             cls.ENTITY_ID_FMT.format(
-                guid=coordinator.panel_identity_key(), **placeholders
+                guid=identity, **(placeholders or {})
             )
         )}'
+
+    @classmethod
+    def generate_entity_id_with_placeholders(
+        cls, coordinator: GsAlarmCoordinator,
+        placeholders: Dict[str, Any]
+    ) -> str:
+        """
+        Generate entity ID for the entity using provided placeholders.
+
+        :param coordinator: The coordinator to use.
+        :param placeholders: A dictionary of placeholders to format
+            the entity ID.
+        :return: The generated entity ID.
+        """
+        return cls.entity_id_for_identity(
+            coordinator.panel_identity_key(), placeholders
+        )
 
     @classmethod
     def generate_parent_device_info(

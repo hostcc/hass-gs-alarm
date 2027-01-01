@@ -4,7 +4,7 @@
 Recovery helpers for reboot-switch-only setup.
 """
 from __future__ import annotations
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 import logging
 
 from pyg90alarm import G90TimeoutError
@@ -24,23 +24,40 @@ _LOGGER = logging.getLogger(__name__)
 REBOOT_SWITCH_ONLY_PLATFORMS = ["switch"]
 
 
+class _RebootSwitchRegistryUpdate(TypedDict, total=False):
+    """Keyword arguments for migrating the reboot switch registry entry."""
+    new_unique_id: str
+    new_entity_id: str
+
+
 def migrate_reboot_switch_identity(
     hass: HomeAssistant, entry: GsAlarmConfigEntry, guid: str
 ) -> None:
     """
     Move a fallback reboot switch and its device onto the panel GUID.
+
+    The fallback entity ID is migrated when that rename is feasible.
     """
     fallback_unique_id = G90RebootSwitch.unique_id_for_identity(entry.entry_id)
     guid_unique_id = G90RebootSwitch.unique_id_for_identity(guid)
+    fallback_entity_id = G90RebootSwitch.entity_id_for_identity(entry.entry_id)
+    guid_entity_id = G90RebootSwitch.entity_id_for_identity(guid)
     entity_registry = er.async_get(hass)
     if fallback_unique_id != guid_unique_id:
         entity_id = entity_registry.async_get_entity_id(
             'switch', DOMAIN, fallback_unique_id
         )
         if entity_id is not None:
-            entity_registry.async_update_entity(
-                entity_id, new_unique_id=guid_unique_id
-            )
+            update_kwargs: _RebootSwitchRegistryUpdate = {
+                'new_unique_id': guid_unique_id
+            }
+            if (
+                entity_id == fallback_entity_id
+                and entity_registry.async_get(guid_entity_id) is None
+                and hass.states.async_available(guid_entity_id)
+            ):
+                update_kwargs['new_entity_id'] = guid_entity_id
+            entity_registry.async_update_entity(entity_id, **update_kwargs)
 
     device_registry = dr.async_get(hass)
     device = device_registry.async_get_device_by_identifier(

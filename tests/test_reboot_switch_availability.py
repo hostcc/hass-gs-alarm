@@ -4,6 +4,9 @@
 Tests that the reboot switch stays available when the panel is unreachable.
 """
 from __future__ import annotations
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from unittest.mock import patch
 import pytest
 
@@ -29,6 +32,38 @@ from .conftest import (
     AlarmMockT, DUMMY_HOST_INFO, hass_get_entity_id_by_unique_id,
     allow_callbacks_to_complete,
 )
+
+
+@asynccontextmanager
+async def _reboot_switch_only_setup(
+    hass: HomeAssistant, entry_id: str
+) -> AsyncIterator[tuple[MockConfigEntry, SimpleNamespace]]:
+    """
+    Load a config entry with only the reboot switch while host info times
+    out.
+    """
+    host_info = SimpleNamespace(available=False)
+
+    async def _get_host_info(*_args: object, **_kwargs: object) -> object:
+        if not host_info.available:
+            raise G90TimeoutError
+        return DUMMY_HOST_INFO
+
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={'ip_addr': 'dummy-ip'},
+        options={},
+        title=DOMAIN,
+        entry_id=entry_id,
+    )
+    config_entry.add_to_hass(hass)
+    with patch(
+        'pyg90alarm.G90Alarm.get_host_info',
+        side_effect=_get_host_info,
+    ):
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await allow_callbacks_to_complete(hass)
+        yield config_entry, host_info
 
 
 async def test_reboot_switch_available_when_setup_times_out(
@@ -242,35 +277,15 @@ async def test_reboot_switch_only_setup_recovers_when_panel_returns(
     Tests that reboot-switch-only setup migrates the fallback reboot switch
     and loads the remaining platforms once the panel answers again.
     """
-    config_entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={'ip_addr': 'dummy-ip'},
-        options={},
-        title=DOMAIN,
-        entry_id="test_reboot_recover",
-    )
-    config_entry.add_to_hass(hass)
-    host_info_available = False
-    host_info = DUMMY_HOST_INFO
-
-    async def _get_host_info(*_args: object, **_kwargs: object) -> object:
-        if not host_info_available:
-            raise G90TimeoutError
-        return host_info
-
-    with patch(
-        'pyg90alarm.G90Alarm.get_host_info',
-        side_effect=_get_host_info,
-    ):
-        await hass.config_entries.async_setup(config_entry.entry_id)
-        await allow_callbacks_to_complete(hass)
-
+    async with _reboot_switch_only_setup(
+        hass, "test_reboot_recover"
+    ) as (config_entry, host_info):
         fallback_id = hass_get_entity_id_by_unique_id(
             hass, 'switch', 'test_reboot_recover_reboot'
         )
         assert hass.states.get(fallback_id) is not None
 
-        host_info_available = True
+        host_info.available = True
         await config_entry.runtime_data.async_refresh()
         await allow_callbacks_to_complete(hass)
 
@@ -279,10 +294,82 @@ async def test_reboot_switch_only_setup_recovers_when_panel_returns(
     entity_id = hass_get_entity_id_by_unique_id(
         hass, 'switch', 'dummy_guid_reboot'
     )
+    assert entity_id == 'switch.dummy_guid_reboot'
+    assert hass.states.get(fallback_id) is None
     state = hass.states.get(entity_id)
     assert state is not None
     assert state.state == STATE_OFF
     assert hass.states.get('alarm_control_panel.dummy_guid') is not None
+
+
+@pytest.mark.usefixtures('mock_g90alarm')
+async def test_reboot_switch_recovery_keeps_customized_entity_id(
+    hass: HomeAssistant
+) -> None:
+    """
+    Tests that recovery keeps a customized reboot switch entity ID while
+    still migrating the unique ID to the panel GUID.
+    """
+    custom_entity_id = 'switch.custom_reboot_panel'
+    async with _reboot_switch_only_setup(
+        hass, "test_reboot_recover_custom_id"
+    ) as (config_entry, host_info):
+        fallback_id = hass_get_entity_id_by_unique_id(
+            hass, 'switch', 'test_reboot_recover_custom_id_reboot'
+        )
+        er.async_get(hass).async_update_entity(
+            fallback_id, new_entity_id=custom_entity_id
+        )
+        await allow_callbacks_to_complete(hass)
+
+        host_info.available = True
+        await config_entry.runtime_data.async_refresh()
+        await allow_callbacks_to_complete(hass)
+
+    assert config_entry.state == ConfigEntryState.LOADED
+    entity_id = hass_get_entity_id_by_unique_id(
+        hass, 'switch', 'dummy_guid_reboot'
+    )
+    assert entity_id == custom_entity_id
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_OFF
+
+
+@pytest.mark.usefixtures('mock_g90alarm')
+async def test_reboot_switch_recovery_keeps_entity_id_when_guid_id_taken(
+    hass: HomeAssistant
+) -> None:
+    """
+    Tests that recovery keeps the current reboot switch entity ID when the
+    GUID entity ID is already registered, while still migrating unique ID.
+    """
+    async with _reboot_switch_only_setup(
+        hass, "test_reboot_recover_guid_id_taken"
+    ) as (config_entry, host_info):
+        fallback_id = hass_get_entity_id_by_unique_id(
+            hass, 'switch', 'test_reboot_recover_guid_id_taken_reboot'
+        )
+        occupied = er.async_get(hass).async_get_or_create(
+            SWITCH_DOMAIN,
+            DOMAIN,
+            'occupied_dummy_guid_reboot',
+            suggested_object_id='dummy_guid_reboot',
+        )
+        assert occupied.entity_id == 'switch.dummy_guid_reboot'
+
+        host_info.available = True
+        await config_entry.runtime_data.async_refresh()
+        await allow_callbacks_to_complete(hass)
+
+    assert config_entry.state == ConfigEntryState.LOADED
+    entity_id = hass_get_entity_id_by_unique_id(
+        hass, 'switch', 'dummy_guid_reboot'
+    )
+    assert entity_id == fallback_id
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.state == STATE_OFF
 
 
 async def test_entry_data_update_does_not_restart_notifications(
@@ -373,6 +460,7 @@ async def test_reboot_switch_only_recovery_keeps_switch_when_reload_times_out(
         entity_id = hass_get_entity_id_by_unique_id(
             hass, 'switch', 'test_reboot_recover_timeout_reboot'
         )
+        assert entity_id == fallback_id
         state = hass.states.get(entity_id)
         assert state is not None
         assert state.state == STATE_OFF
