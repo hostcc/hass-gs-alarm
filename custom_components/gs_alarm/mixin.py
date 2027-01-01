@@ -73,6 +73,27 @@ class GSAlarmGenerateIDsMixinBase(ABC):
         """
 
     @classmethod
+    def unique_id_for_identity(
+        cls, identity: str,
+        placeholders: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """
+        Unique ID for a GUID or fallback identity, without a coordinator.
+
+        :param identity: The GUID or fallback identity to format.
+        :param placeholders: Optional extra placeholders for the unique ID.
+        :return: The generated unique ID.
+        """
+        if not cls.UNIQUE_ID_FMT:
+            raise NotImplementedError("UNIQUE_ID_FMT is not defined")
+
+        return slugify(
+            cls.UNIQUE_ID_FMT.format(
+                guid=identity, **(placeholders or {})
+            )
+        )
+
+    @classmethod
     def generate_unique_id_with_placeholders(
         cls, coordinator: GsAlarmCoordinator,
         placeholders: Dict[str, Any]
@@ -85,14 +106,36 @@ class GSAlarmGenerateIDsMixinBase(ABC):
             the unique ID.
         :return: The generated unique ID.
         """
-        if not cls.UNIQUE_ID_FMT:
-            raise NotImplementedError("UNIQUE_ID_FMT is not defined")
-
-        return slugify(
-            cls.UNIQUE_ID_FMT.format(
-                guid=coordinator.data.host_info.host_guid, **placeholders
-            )
+        return cls.unique_id_for_identity(
+            coordinator.panel_identity_key(), placeholders
         )
+
+    @classmethod
+    def entity_id_for_identity(
+        cls, identity: str,
+        placeholders: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """
+        Entity ID for a GUID or fallback identity, without a coordinator.
+
+        :param identity: The GUID or fallback identity to format.
+        :param placeholders: Optional extra placeholders for the entity ID.
+        :return: The generated entity ID.
+        """
+        if not cls.ENTITY_ID_FMT:
+            raise NotImplementedError("ENTITY_ID_FMT is not defined")
+
+        if not cls.ENTITY_DOMAIN:
+            raise NotImplementedError("ENTITY_DOMAIN is not defined")
+
+        # Entity ID must use the Home Assistant entity platform domain
+        # (e.g. switch, binary_sensor) as the first segment, not the
+        # integration domain.
+        return f'{cls.ENTITY_DOMAIN}.{slugify(
+            cls.ENTITY_ID_FMT.format(
+                guid=identity, **(placeholders or {})
+            )
+        )}'
 
     @classmethod
     def generate_entity_id_with_placeholders(
@@ -107,20 +150,9 @@ class GSAlarmGenerateIDsMixinBase(ABC):
             the entity ID.
         :return: The generated entity ID.
         """
-        if not cls.ENTITY_ID_FMT:
-            raise NotImplementedError("ENTITY_ID_FMT is not defined")
-
-        if not cls.ENTITY_DOMAIN:
-            raise NotImplementedError("ENTITY_DOMAIN is not defined")
-
-        # Entity ID must use the Home Assistant entity platform domain
-        # (e.g. switch, binary_sensor) as the first segment, not the
-        # integration domain.
-        return f'{cls.ENTITY_DOMAIN}.{slugify(
-            cls.ENTITY_ID_FMT.format(
-                guid=coordinator.data.host_info.host_guid, **placeholders
-            )
-        )}'
+        return cls.entity_id_for_identity(
+            coordinator.panel_identity_key(), placeholders
+        )
 
     @classmethod
     def generate_parent_device_info(
@@ -134,25 +166,34 @@ class GSAlarmGenerateIDsMixinBase(ABC):
         :param coordinator: The coordinator to use.
         :return: The generated DeviceInfo and the parent device registry ID.
         """
-        if not coordinator.data.host_info:
-            raise ValueError("Coordinator host info is not set")
-
         if coordinator.config_entry is None:
             raise ValueError("Coordinator config entry is not set")
 
-        info = DeviceInfo(
-            identifiers={
-                (DOMAIN, coordinator.data.host_info.host_guid)
-            },
-            manufacturer=MANUFACTURER,
-            name=coordinator.data.host_info.host_guid,
-            serial_number=coordinator.data.host_info.host_guid,
-            model=coordinator.data.host_info.product_name,
-            sw_version=(
-                f'MCU: {coordinator.data.host_info.mcu_hw_version},'
-                f' WiFi: {coordinator.data.host_info.wifi_hw_version}'
-            ),
+        identity = coordinator.panel_identity_key()
+        guid = coordinator.known_guid
+        host_info = (
+            coordinator.data.host_info if coordinator.data is not None
+            else None
         )
+        if host_info is not None:
+            info = DeviceInfo(
+                identifiers={(DOMAIN, identity)},
+                manufacturer=MANUFACTURER,
+                name=guid or coordinator.panel_host(),
+                serial_number=guid,
+                model=host_info.product_name,
+                sw_version=(
+                    f'MCU: {host_info.mcu_hw_version},'
+                    f' WiFi: {host_info.wifi_hw_version}'
+                ),
+            )
+        else:
+            info = DeviceInfo(
+                identifiers={(DOMAIN, identity)},
+                manufacturer=MANUFACTURER,
+                name=guid or coordinator.panel_host(),
+                serial_number=guid,
+            )
 
         # Registering the device is idempotent - repeated calls with same
         # `DeviceInfo` result in no registry writes, only the existing device
@@ -252,7 +293,7 @@ class GSAlarmGenerateIDsSensorMixin(GSAlarmGenerateIDsMixinBase):
         :param obj: The sensor object to use.
         :return: The generated DeviceInfo.
         """
-        if not coordinator.data.host_info:
+        if coordinator.data is None or not coordinator.data.host_info:
             raise ValueError("Coordinator host info is not set")
 
         _, panel_device_id = cls.generate_parent_device_info(coordinator)
@@ -323,7 +364,7 @@ class GSAlarmGenerateIDsDeviceMixin(GSAlarmGenerateIDsMixinBase):
         :param obj: The device object to use.
         :return: The generated DeviceInfo.
         """
-        if not coordinator.data.host_info:
+        if coordinator.data is None or not coordinator.data.host_info:
             raise ValueError("Coordinator host info is not set")
 
         _, panel_device_id = cls.generate_parent_device_info(coordinator)
